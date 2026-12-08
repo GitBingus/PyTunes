@@ -9,6 +9,8 @@ DEFAULT_SETTINGS = {
     },
     "useScreenDimsForWH": True,
     "dims": [1280, 720],
+    "playlists": {},
+    "songs": {},
 }
 
 class Handler:
@@ -17,14 +19,19 @@ class Handler:
 
 class Read(Handler):
     def read(self) -> Any:
-        with open(self.filename, "r", encoding="utf-8") as f:
-            r = f.read()
+        try:
+            with open(self.filename, "r", encoding="utf-8") as f:
+                r = f.read()
 
-            if r:
-                return json.loads(r)
+                if r:
+                    return json.loads(r)
 
-            else:
-                return not Write().setDefaults()
+                else:
+                    return not Write().setDefaults()
+
+        except FileNotFoundError:
+            with open(self.filename, 'x+', encoding='utf-8'):
+                self.read()
 
 
 class Write(Handler):

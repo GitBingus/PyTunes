@@ -1,7 +1,7 @@
 import gui.gui as gui
 from logs import logger as lg
 from FileIO import f_io as io
-import sound
+from sound import sound
 
 from typing import Any
 
