@@ -1,7 +1,4 @@
-import gui.gui as gui
-from logs import logger as lg
-from FileIO import f_io as io
-from sound import sound
+from . import *
 
 from typing import Any
 
@@ -21,19 +18,19 @@ def run():
         file = readHandler.read()
         logger.debug(f"{file=}")
 
-        if not file: # sets defaults
+        if not file: # sets default 
             logger.debug("Settings file empty, generating defaults")
             writeHandler.setDefaults()
 
-        if file:
-            settings: dict[str, Any] = readHandler.read()
+        settings: dict[str, Any] = readHandler.read()
 
-            gui.App.font_family =   settings['font']['font-family']
-            gui.App.font_size   =   settings['font']['font-size']
-            gui.App.theme       =   settings['theme']
+        gui.App.font_family =   settings['font']['font-family']
+        gui.App.font_size   =   settings['font']['font-size']
+        gui.App.theme       =   settings['theme']
 
-            gui.App.useScreenDimsForWH  = settings['useScreenDimsForWH']
-            gui.App.dims        = settings['dims']                    
+        gui.App.useScreenDimsForWH  = settings['useScreenDimsForWH']
+        gui.App.playlists   = settings.get('playlists', [])
+        gui.App.songs       = settings.get('songs', [])              
 
         logger.debug("Starting GUI")
 

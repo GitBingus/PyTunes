@@ -1,11 +1,5 @@
 from . import *
 
-import requests
-import json
-
-from bs4 import BeautifulSoup
-import subprocess
-
 def checkYT(songs):
     for song in songs:
         search = song

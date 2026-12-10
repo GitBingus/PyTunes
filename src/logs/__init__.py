@@ -1,3 +1,5 @@
+from .. import *
+
 from logging import (
     getLogger, 
     basicConfig, 
@@ -12,8 +14,6 @@ from logging import (
     ERROR, 
     CRITICAL,
 )
-
-import sys
 
 basicConfig(stream=sys.stdout, level=DEBUG)
 logger = getLogger(__name__)
