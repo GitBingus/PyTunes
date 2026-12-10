@@ -1,7 +1,5 @@
 from . import *
 
-from typing import Any
-
 def run():
     logger = lg
     st = io
@@ -24,6 +22,8 @@ def run():
 
         settings: dict[str, Any] = readHandler.read()
 
+        gui.App.fname       =   settings['fname']
+        gui.App.sname       =   settings['sname']
         gui.App.font_family =   settings['font']['font-family']
         gui.App.font_size   =   settings['font']['font-size']
         gui.App.theme       =   settings['theme']

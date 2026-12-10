@@ -15,6 +15,8 @@ SCOPE = (
 SCROLLBAR_WIDTH = 10
 
 class App(ctk.CTk):
+    fname: str
+    sname: str
     font_family: str
     font_size: int
     theme: str
@@ -116,7 +118,204 @@ class App(ctk.CTk):
         # main logic
 
 
+    # setup
+
+    def setup(self):
+        sw = self.main
+        sw.clear()
+
+        progress = {}
+
+        fname_E = ctk.CTkEntry(sw,
+                                placeholder_text="Enter your first name",
+                                placeholder_text_color=('white' if self.theme.lower() == 'dark' else 'black'),
+                                text_color=('white' if self.theme.lower() == 'dark' else 'black')
+        )
+        fname_E.pack(pady=50, fill='none', ipady=3, ipadx=10)
+
+        sname_E = ctk.CTkEntry(sw,
+                                placeholder_text="Enter your last name",
+                                placeholder_text_color=('white' if self.theme.lower() == 'dark' else 'black'),
+                                text_color=('white' if self.theme.lower() == 'dark' else 'black')
+        )
+        sname_E.pack(pady=25, fill='none', ipady=3, ipadx=10)
+
+        error_label = ctk.CTkLabel(sw, text="", text_color="red")
+        error_label.pack()
+
+        def on_continue():
+            fname = fname_E.get().strip()
+            sname = sname_E.get().strip()
+
+            error = self._check_name(fname, "First name") or self._check_name(sname, "Last name")
+            if error:
+                error_label.configure(text=error)
+                return
+
+            progress["fname"] = fname[0].upper() + fname[1:] # swapped .capitalize() for upper-casing only the first letter, because capitalize() lower-cases the rest and turns "McDonald" into "Mcdonald"
+            progress["sname"] = sname[0].upper() + sname[1:] # swapped .capitalize() for upper-casing only the first letter, because capitalize() lower-cases the rest and turns "McDonald" into "Mcdonald"
+            
+            self._show_music_step()
+
+        nextButton = ctk.CTkButton(sw, text="Continue", command=on_continue)
+        nextButton.pack(anchor="center")
+
+
     # helpers
+
+    @staticmethod
+    def add_applemusic(plist: str):
+        r = sound.readAppleMusic(plist).get_songs()
+
+        for song in r:
+            print(song)
+
+
+    def _show_music_step(self):
+        sw = self.main
+        sw.clear()
+
+        ctk.CTkLabel(
+            sw, text="Would you like to add music now?",
+            font=(self.font_family, 36),
+        ).pack(pady=50)
+
+        ctk.CTkButton(sw, text="Yes", fg_color="#2E8B57", command=self._music_yes).pack(pady=5)
+        ctk.CTkButton(sw, text="Not now", fg_color="#B22222", command=self._music_no).pack(pady=5)
+
+    def _music_yes(self):
+        sw = self.main
+        sw.clear()
+
+        lg.info("user - add music")
+
+        ctk.CTkLabel(
+            sw, text="Great! To get started, please choose your\nmusic platform from the list below",
+            font=(self.font_family, 36),
+        ).pack(pady=50)
+
+        def _on_complete():
+            sw.clear()
+
+        def spotify():
+            sw.clear()
+
+            ctk.CTkLabel(sw, text="Sorry! Spotify is not supported yet! ", bg_color='#FF0000').pack(pady=50)
+            ctk.CTkButton(sw, text="Continue", command=_on_complete).pack(pady=50)
+
+
+        def applemusic():
+            sw.clear()
+
+            error_label = ctk.CTkLabel(sw, text="", text_color="red")
+            error_label.pack()
+
+            def check_link(link: str) -> str | None:
+                """Return an error message, or None if the link looks like a playlist."""
+                link = link.strip()
+                if not link:
+                    return "Link is required"
+
+                try:
+                    url = urlparse(link)
+                except ValueError:
+                    return "That isn't a valid link"
+
+                if url.scheme != "https":
+                    return "Link must start with https://"
+
+                if url.netloc == "music.apple.com":
+                    pattern = r"/[a-z]{2}/playlist/(?:[^/]+/)?pl\.[A-Za-z0-9.\-]+/?"
+                elif url.netloc == "open.spotify.com":
+                    pattern = r"(?:/intl-[a-z]+)?/playlist/[A-Za-z0-9]{22}/?"
+                else:
+                    return "Only Apple Music and Spotify links are supported"
+
+                if not re.fullmatch(pattern, url.path):
+                    return "That isn't a playlist link"
+
+                return None
+            
+            
+            def on_continue():
+                plistLink = am_plist_E.get().strip()
+
+                error = check_link(plistLink)
+                if error:
+                    error_label.configure(text=error)
+                    return  # the form stays up so the user can fix it
+
+                sw.clear()
+                self.add_applemusic(plistLink)
+    
+
+            ctk.CTkLabel(
+                sw, text="Great! To get started, please enter your\nplaylist link! ",
+                font=(self.font_family, 36),
+            ).pack(pady=50)
+
+            am_plist_E = ctk.CTkEntry(sw,
+                placeholder_text="Enter playlist here: ",
+                placeholder_text_color=('white' if self.theme.lower() == 'dark' else 'black'),
+                text_color=('white' if self.theme.lower() == 'dark' else 'black')
+            )
+            am_plist_E.pack(pady=50, fill='none', ipady=3, ipadx=10)
+
+            nextButton = ctk.CTkButton(sw, text="Continue", command=on_continue)
+            nextButton.pack(anchor="center")
+            
+        applemusic_B = ctk.CTkButton(sw,
+                                        text="Apple Music",
+                                        command=applemusic,
+                                        fg_color="#D3D3D3",
+                                        text_color="#0E0E0E",
+                                    )
+        applemusic_B.pack(pady=5, ipadx=3, ipady=5)
+
+        applemusic_B = ctk.CTkButton(sw,
+                                        text="Spotify",
+                                        command=spotify,
+                                        fg_color='#1DB954',
+                                        text_color="#0E0E0E",
+                                    )
+        applemusic_B.pack(pady=5, ipadx=3, ipady=5)
+
+    def _music_no(self):
+        sw = self.main
+        sw.clear()
+
+        lg.info("user - no music")
+
+        ctk.CTkLabel(
+                    sw, text="No worries! You can add music at any time!",
+                    font=(self.font_family, 36),
+                ).pack(pady=50)
+
+        def _on_complete():
+            sw.clear()
+
+        ctk.CTkButton(sw, text="Continue", command=_on_complete).pack(pady=50)
+
+        
+    @staticmethod
+    def _check_name(name: str, label: str = "Name", max_len: int = 40) -> str | None:
+        """Return an error message, or None if the name looks fine."""
+        if not name:
+            return f"{label} is required"
+
+        if len(name) > max_len:
+            return f"{label} must be {max_len} characters or fewer"
+
+        if not all(c.isalpha() or c in " -'`." for c in name):
+            return f"{label} contains numbers or symbols"
+
+        if not name[0].isalpha() or not (name[-1].isalpha() or name[-1] == "."):
+            return f"{label} has stray punctuation"
+
+        if any(pair in name for pair in ("  ", "--", "''", "..")):
+            return f"{label} has repeated spaces or punctuation"
+
+        return None
 
     # gets screen size, for geometry
     def _get_screen_dim(self):
@@ -373,8 +572,15 @@ class MainPanel(AutoHideScrollableFrame):
                 font=self.tl.font,
             )
             welcomeLabel.configure(font=(self.tl.font_family, 36))
-
             welcomeLabel.pack(anchor='center', pady=50, fill='both')
+
+            welcomeButton = ctk.CTkButton(
+                self,
+                text="Let's Begin!",
+                hover=True,
+                command=self.tl.setup,
+            )
+            welcomeButton.pack(anchor='center', pady=100)
 
 
 class RightSidebar(AutoHideScrollableFrame):

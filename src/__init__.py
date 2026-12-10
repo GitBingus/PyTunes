@@ -11,6 +11,8 @@ import json
 import sys
 from pathlib import Path
 
+import re
+from urllib.parse import urlparse
 import pydub as pd
 import spotipy
 from spotipy.oauth2 import SpotifyOAuth
