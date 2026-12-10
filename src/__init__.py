@@ -9,8 +9,11 @@ import plistlib
 import os
 import json
 import sys
+import queue
 from pathlib import Path
 
+import yt_dlp
+import threading
 import re
 from urllib.parse import urlparse
 import pydub as pd

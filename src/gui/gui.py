@@ -1,3 +1,5 @@
+from typing import Tuple
+
 from . import *
 
 load_dotenv()
@@ -12,7 +14,43 @@ SCOPE = (
     "user-library-read"
 )
 
+
 SCROLLBAR_WIDTH = 10
+
+
+class SongTable(ctk.CTkScrollableFrame):
+    def __init__(self, master, songs: list[dict], **kwargs):
+        super().__init__(master, **kwargs)
+        self.grid_columnconfigure(1, weight=1)
+        self.rows: list[tuple[ctk.BooleanVar, dict]] = []
+
+        ctk.CTkLabel(self, text="Add").grid(row=0, column=0, padx=10)
+        ctk.CTkLabel(self, text="Song", anchor="w").grid(row=0, column=1, sticky="ew", padx=5)
+
+        for song in songs:
+            self.add_song(song)
+
+    def add_song(self, song: dict):
+        row = len(self.rows) + 1  # row 0 is the header
+        var = ctk.BooleanVar(value=False)
+
+        ctk.CTkCheckBox(self, text="", width=24, variable=var).grid(row=row, column=0, padx=10, pady=3)
+        ctk.CTkLabel(self, text=f'{song["title"]} - {song["artist"]}', anchor="w").grid(
+            row=row, column=1, sticky="ew", padx=5)
+
+        self.rows.append((var, song))
+
+    def get_selected(self) -> list[dict]:
+        return [song for var, song in self.rows if var.get()]
+
+
+class tlw(ctk.CTkToplevel):
+    def __init__(self, master, geometry: str,*args, fg_color: str | Tuple[str, str] | None = None, **kwargs):
+        super().__init__(*args, fg_color=fg_color, **kwargs)
+
+        self.geometry(geometry)
+        self.attributes("-topmost")
+
 
 class App(ctk.CTk):
     fname: str
@@ -124,7 +162,7 @@ class App(ctk.CTk):
         sw = self.main
         sw.clear()
 
-        progress = {}
+        self.progress = {}
 
         fname_E = ctk.CTkEntry(sw,
                                 placeholder_text="Enter your first name",
@@ -152,8 +190,8 @@ class App(ctk.CTk):
                 error_label.configure(text=error)
                 return
 
-            progress["fname"] = fname[0].upper() + fname[1:] # swapped .capitalize() for upper-casing only the first letter, because capitalize() lower-cases the rest and turns "McDonald" into "Mcdonald"
-            progress["sname"] = sname[0].upper() + sname[1:] # swapped .capitalize() for upper-casing only the first letter, because capitalize() lower-cases the rest and turns "McDonald" into "Mcdonald"
+            self.progress["fname"] = fname[0].upper() + fname[1:] # swapped .capitalize() for upper-casing only the first letter, because capitalize() lower-cases the rest and turns "McDonald" into "Mcdonald"
+            self.progress["sname"] = sname[0].upper() + sname[1:] # swapped .capitalize() for upper-casing only the first letter, because capitalize() lower-cases the rest and turns "McDonald" into "Mcdonald"
             
             self._show_music_step()
 
@@ -163,12 +201,47 @@ class App(ctk.CTk):
 
     # helpers
 
-    @staticmethod
-    def add_applemusic(plist: str):
+
+    def add_applemusic(self, plist: str):
+        sw = self.main
         r = sound.readAppleMusic(plist).get_songs()
 
-        for song in r:
-            print(song)
+        self.finalsongs = {}
+
+        table = SongTable(sw, r, width=500, height=300)
+        table.pack(padx=20, pady=20, fill="both", expand=True)
+
+        def add_songs(songs: list[dict]):
+            for song in songs:
+                key = f'{song["title"]} - {song["artist"]}'
+                self.finalsongs[key] = song
+
+
+        def add_selected():
+            add_songs(table.get_selected())
+
+        def add_all():
+            for var, _ in table.rows:
+                var.set(True)  # tick every box so the user can see what was added
+
+            add_songs([song for _, song in table.rows])
+
+
+        def onConfirm():
+            if not self.finalsongs:
+                lg.info("No songs selected")
+                return
+
+            self.songs.update(self.finalsongs)
+
+            searches = [f'{song["title"]} {song["artist"]}' for song in self.finalsongs.values()]
+            self.start_downloads(searches)
+
+
+        ctk.CTkButton(self.main, text="Add selected", command=add_selected).pack(pady=(10, 5))
+        ctk.CTkButton(self.main, text="Add all", command=add_all).pack(pady=(0, 10)) 
+
+        ctk.CTkButton(self.main, text="Confirm", command=onConfirm).pack(pady=(0, 10))
 
 
     def _show_music_step(self):
@@ -325,7 +398,11 @@ class App(ctk.CTk):
         return w, h
     
 
-    def _get_music_fromExternal(self, source: int):
+    def _get_music_fromExternal(self, source: int, plist: dict):
+        """
+        0: applemusic
+        1: spotify
+        """
         name = self.sources[source]
 
         if name == 'spotify':
@@ -334,18 +411,133 @@ class App(ctk.CTk):
             pass
 
         elif name == 'applemusic':
-            r = []
+            apple = sound.readAppleMusic(plist)
+            searches = [f'{song["title"]} {song["artist"]}' for song in apple.get_songs()]
 
-            apple = sound.readAppleMusic("https://music.apple.com/gb/playlist/bangers-and-mash/pl.u-b3b8Rx9cKzmPa19")
-            songs = apple.get_songs()
+            threading.Thread(target=self._download_all, args=(searches,), daemon=True).start()
 
-            for song in songs:
-                search = f'{song["title"]} {song["artist"]}'
 
-                r.append(search)
+    def start_downloads(self, searches: list[str]):
+        if not hasattr(self, "progress_label"):
+            self.progress_label = ctk.CTkLabel(self.toolbar, text="")
+            self.progress_label.pack(side="right", padx=10)
 
-            sound.checkYT(r)
+        updates = queue.Queue()
+        self.progress_label.configure(text=f"Downloading 0/{len(searches)}")
+        threading.Thread(target=self._download_all, args=(searches, updates), daemon=True).start()
+        self._poll_downloads(updates)
 
+
+    MAX_WORKERS = 4
+
+    def _download_all(self, searches: list[str], updates: queue.Queue):
+        jobs = queue.Queue()
+        results = queue.Queue()
+
+        for search in searches:
+            jobs.put(search)
+
+        def worker():
+            while True:
+                try:
+                    search = jobs.get_nowait()
+                except queue.Empty:
+                    return  # nothing left to do
+
+                try:
+                    results.put("ok" if sound.download(search) else "skipped")
+                except Exception as e:
+                    lg.error(f"Couldn't download {search!r}: {e}")
+                    results.put("failed")
+
+        for _ in range(min(self.MAX_WORKERS, len(searches))):
+            threading.Thread(target=worker, daemon=True).start()
+
+        skipped = failed = 0
+        for done in range(1, len(searches) + 1):
+            result = results.get()  # waits for the next song to finish
+            skipped += result == "skipped"
+            failed += result == "failed"
+            updates.put((done, len(searches), skipped, failed))
+
+
+    @staticmethod
+    def _format_time(seconds: float) -> str:
+        minutes, secs = divmod(round(seconds), 60)
+        hours, minutes = divmod(minutes, 60)
+        if hours:
+            return f"{hours}h {minutes:02}m"
+        return f"{minutes}m {secs:02}s"
+
+    def _poll_downloads(self, updates: queue.Queue, start: float | None = None):
+        if start is None:  # first call
+            start = time.perf_counter()
+
+        finished = False
+
+        while not updates.empty():
+            done, total, skipped, failed = updates.get()
+            finished = done == total
+            elapsed = time.perf_counter() - start
+
+            if finished:
+                status = f"Finished {done}/{total} in {self._format_time(elapsed)}"
+                self.postsetup()
+
+            else:
+                downloaded = done - skipped  # skips are instant, so leave them out
+                if downloaded:
+                    eta = self._format_time(elapsed / downloaded * (total - done))
+                else:
+                    eta = "calculating..."
+                status = f"Downloading {done}/{total}, ETA {eta}"
+
+            self.progress_label.configure(text=f"{status} ({skipped} skipped, {failed} failed)")
+
+        if not finished:
+            self.after(200, self._poll_downloads, updates, start)
+
+
+    def save_setup(self):
+        data = io.Read().read()
+        data.update(self.progress)  # fname and sname
+
+        songs = data.get("songs") or {}
+        new_songs = getattr(self, "finalsongs", {}).values()  # empty if they chose "Not now"
+
+        for song_id, song in enumerate(new_songs, start=1000):
+            songs[str(song_id)] = {
+                "name": song["title"],
+                "artist": song["artist"],
+                "album": None,
+                "coverImg": None,
+                "rating": None,
+                "plays": 0,
+                "genre": None,
+            }
+
+        data["songs"] = songs
+        io.Write().write(data)
+
+        self.songs.clear()
+        self.songs.update(songs)  # keeps the sidebar's reference up to date
+        self.newUser = False
+
+
+    def postsetup(self):
+        sw = self.main
+        sw.clear()
+
+        def onfinish():
+            self.save_setup()
+            sw.clear()
+
+        ctk.CTkLabel(sw,
+                     text="Setup completed!",
+                     font=(self.font_family, 32)).pack(pady=50, ipady=5, ipadx=3)
+
+        ctk.CTkButton(sw, text="Finish!", command=onfinish).pack(pady=100)
+        
 
     def on_resize(self, event):
         if event.widget is not self:

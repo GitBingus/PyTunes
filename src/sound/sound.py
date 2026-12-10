@@ -1,15 +1,35 @@
 from . import *
 
-def checkYT(songs):
-    for song in songs:
-        search = song
+AUDIO_TYPES = {".mp3", ".m4a", ".webm", ".opus", ".ogg"}
 
-        subprocess.run([
-            "yt-dlp",
-            f"ytsearch1:{search}",
-            "-x",
-            "--audio-format", "mp3"
-        ])
+def download(search: str, folder: str = "downloads") -> bool:
+    """Download a song. Returns False if it was already there."""
+    folder_path = Path(folder)
+    folder_path.mkdir(parents=True, exist_ok=True)
+
+    # name the file after the search, so we can find it next time
+    name = yt_dlp.utils.sanitize_filename(search)
+
+    def exists() -> bool:
+        return any(f.stem == name and f.suffix in AUDIO_TYPES for f in folder_path.iterdir())
+
+    if exists():
+        return False
+
+    opts = {
+        "outtmpl": str(folder_path / f"{name.replace('%', '%%')}.%(ext)s"),
+        "format": "bestaudio/best",
+        "noplaylist": True,
+    }
+
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        ydl.download([f"ytsearch1:{search}"])
+
+    if not exists():
+        raise RuntimeError("no file was downloaded")
+
+    return True
+
 
 class readSpotify:
     def __init__(self, CLIENT_ID, CLIENT_SECRET, REDIRECT_URI, SCOPE):
