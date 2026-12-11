@@ -5,6 +5,7 @@ DEFAULT_SETTINGS = {
     "fname": "",
     "sname": "",
     "theme": "Dark",
+    "cacheLoc": "cache/.cache",
     "font": {
         "font-family": "Helvetica",
         "font-size": 14
@@ -20,6 +21,7 @@ Example JSON:
     "fname": "John",
     "sname": "Doe",
     "theme": "Dark",
+    "cacheLoc": "cache/.cache",
     "font": {
         "font-family": "Helvetica",
         "font-size": 14

@@ -10,10 +10,13 @@ import os
 import json
 import sys
 import queue
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import yt_dlp
 import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from difflib import SequenceMatcher
 import re
 from urllib.parse import urlparse
 import pydub as pd
@@ -27,7 +30,6 @@ from bs4 import BeautifulSoup
 import subprocess
 from dotenv import load_dotenv
 
-# things other modules need while they're being imported go first
 from .logs import logger as lg
 from .FileIO import f_io as io
 from .sound import sound

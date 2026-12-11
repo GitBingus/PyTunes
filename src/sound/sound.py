@@ -2,6 +2,175 @@ from . import *
 
 AUDIO_TYPES = {".mp3", ".m4a", ".webm", ".opus", ".ogg"}
 
+import requests
+import time
+from difflib import SequenceMatcher
+
+
+import requests
+import time
+from email.utils import parsedate_to_datetime
+from difflib import SequenceMatcher
+
+
+class GetAudioMetadata:
+    def __init__(self):
+        self.session = requests.Session()
+        self.session.headers.update({
+            "User-Agent": "PyTunes/1.0"
+        })
+
+        self.cacheLoc = FileIO.f_io.Read().read()['cacheLoc']
+        cache = self.cacheLoc
+
+        try:
+            with open(cache, 'r') as c:
+                self.cache = c.readlines()
+
+        except FileNotFoundError:
+            os.mkdir(cache.split('/')[0])
+
+            with open(cache, 'tx+') as c:
+                self.cache = c.readlines()
+                
+
+    @staticmethod
+    def _retry_delay(response, fallback):
+        """Read Retry-After as seconds or an HTTP date."""
+        retry_after = response.headers.get("Retry-After")
+
+        if retry_after:
+            try:
+                return max(1, float(retry_after))
+            except ValueError:
+                try:
+                    retry_date = parsedate_to_datetime(retry_after)
+                    return max(1, retry_date.timestamp() - time.time())
+                except (TypeError, ValueError, OverflowError):
+                    pass
+
+        return fallback
+
+    def search_song(self, song_id, name, artist, on_wait=None):
+        url = "https://itunes.apple.com/search"
+
+        params = {
+            "term": f"{name} {artist}",
+            "entity": "song",
+            "media": "music",
+            "country": "gb",
+            "limit": 20
+        }
+
+        rate_limit_attempt = 0
+        server_attempt = 0
+
+        while True:
+            try:
+                response = self.session.get(
+                    url,
+                    params=params,
+                    timeout=15
+                )
+
+                if response.status_code in (403, 429):
+                    rate_limit_attempt += 1
+
+                    fallback = min(
+                        30 * (2 ** min(rate_limit_attempt - 1, 4)),
+                        300
+                    )
+
+                    delay = self._retry_delay(response, fallback)
+                    response.close()
+
+                    lg.warning(
+                        f"iTunes rate limited {name} - {artist}. "
+                        f"Retrying in {delay:.0f} seconds."
+                    )
+
+                    # Keep the GUI informed while waiting.
+                    remaining = int(delay)
+                    while remaining > 0:
+                        if on_wait:
+                            on_wait(remaining)
+
+                        time.sleep(min(1, remaining))
+                        remaining -= 1
+
+                    continue
+
+                if response.status_code in (500, 502, 503, 504):
+                    server_attempt += 1
+                    response.close()
+
+                    if server_attempt >= 4:
+                        raise requests.HTTPError(
+                            f"iTunes server error: {response.status_code}"
+                        )
+
+                    time.sleep(5 * server_attempt)
+                    continue
+
+                response.raise_for_status()
+                results = response.json().get("results", [])
+                break
+
+            except requests.RequestException:
+                # Network errors are not treated as successful lookups.
+                server_attempt += 1
+
+                if server_attempt >= 4:
+                    raise
+
+                time.sleep(5 * server_attempt)
+
+        best_match = None
+        best_score = 0
+
+        for result in results:
+            track_score = SequenceMatcher(
+                None,
+                name.lower(),
+                result.get("trackName", "").lower()
+            ).ratio()
+
+            artist_score = SequenceMatcher(
+                None,
+                artist.lower(),
+                result.get("artistName", "").lower()
+            ).ratio()
+
+            score = (track_score * 0.6) + (artist_score * 0.4)
+
+            if score > best_score:
+                best_score = score
+                best_match = result
+
+        if not best_match or best_score < 0.65:
+            return {
+                "album": None,
+                "coverImg": None,
+                "genre": None
+            }
+
+        artwork = best_match.get("artworkUrl100")
+
+        result = {
+            "album": best_match.get("collectionName"),
+            "coverImg": artwork.replace(
+                "100x100bb",
+                "600x600bb"
+            ) if artwork else None,
+            "genre": best_match.get("primaryGenreName")
+        }
+
+        with open(self.cacheLoc, 'a+') as cache_W:
+            cache_W.writelines(f"\n[{song_id}]\n{result}\n")
+
+        return result
+
+
 def download(search: str, folder: str = "downloads") -> bool:
     """Download a song. Returns False if it was already there."""
     folder_path = Path(folder)
@@ -190,3 +359,9 @@ class readAppleMusic:
 
         self.songs = unique_songs
         return self.songs
+
+
+if __name__ == '__main__': 
+    g = GetAudioMetadata()
+
+    print(g.cache)
