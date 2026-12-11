@@ -5,6 +5,8 @@ from typing import Any, Tuple
 
 import time
 import customtkinter as ctk
+from tkinter import ttk     # for library view
+
 import plistlib
 import os
 import json

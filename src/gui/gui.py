@@ -14,11 +14,13 @@ SCOPE = (
 
 SCROLLBAR_WIDTH = 10
 
+TEXT_COLOUR = "#FFFFFF"  # default, updated in App.__init__() based on theme
+
 class SongTable(ctk.CTkScrollableFrame):
     def __init__(self, master, songs: list[dict], **kwargs):
         super().__init__(master, **kwargs)
         self.grid_columnconfigure(1, weight=1)
-        self.rows: list[tuple[ctk.BooleanVar, dict]] = []
+        self.rows: list[tuple[ctk.BooleanVar, dict]] = [] 
 
         ctk.CTkLabel(self, text="Add").grid(row=0, column=0, padx=10)
         ctk.CTkLabel(self, text="Song", anchor="w").grid(row=0, column=1, sticky="ew", padx=5)
@@ -260,7 +262,7 @@ class Setup:
                 name = song["title"]
                 artist = song["artist"]
 
-                song_id = self._fetch_songID_fromName(name) or str(next_id)
+                song_id = self._fetch_songID_fromName(name, artist) or str(next_id)
                 next_id += 1
 
                 # This will wait and retry if iTunes returns 403 or 429.
@@ -279,7 +281,8 @@ class Setup:
                     "coverImg": metadata["coverImg"],
                     "rating": None,
                     "plays": 0,
-                    "genre": metadata["genre"]
+                    "genre": metadata["genre"],
+                    "duration_ms": metadata.get("duration_ms"),
                 }
 
                 completed += 1
@@ -320,16 +323,18 @@ class Setup:
             )
 
 
-    def _fetch_songID_fromName(self, name: str):
+    def _fetch_songID_fromName(self, name: str, artist: str):
         data = io.Read().read()
         songs = data.get("songs", {})
 
         for song_id, song in songs.items():
-            if song["name"].lower() == name.lower():
+            if (
+                song["name"].lower() == name.lower()
+                and song["artist"].lower() == artist.lower()
+            ):
                 return song_id
 
         return None
-
 
     def _finish_save(self, songs, total):
         """Finalise the import on the GUI thread."""
@@ -341,7 +346,32 @@ class Setup:
 
         self.app.import_progress.configure(
             text=f"Import complete! Added: {total} songs."
+        ) 
+
+        self._show_finished(total)
+
+
+    def _show_finished(self, total):
+        self.panel.clear()
+
+        self._title("You're all set!")
+
+        ctk.CTkLabel(
+            self.panel,
+            text=f"Successfully added {total} songs to your library!",
+            font=(self.app.font_family, 16)
+        ).pack(pady=10)
+
+        self._button(
+            "Start listening",
+            self._finish_app,
+            pady=50
         )
+
+
+    def _finish_app(self):
+        self.app.import_progress.configure(text="")
+        self.panel.show_songs(self.app.songs)
 
 
     # validation
@@ -394,7 +424,7 @@ class App(ctk.CTk):
 
     SIDEBAR_WIDTH = 220
     MIN_CENTRE_WIDTH = 350
-    TARGET_FPS = 10
+    TARGET_FPS = 60
     FRAME_TIME = 1.0 / TARGET_FPS
     MAX_WORKERS = 4
 
@@ -405,6 +435,9 @@ class App(ctk.CTk):
             w, h = self._get_screen_dim()
         else:
             w, h = self.dims
+
+        global TEXT_COLOUR
+        TEXT_COLOUR = "#FFFFFF" if self.theme.lower() == "dark" else "#000000"
 
         ctk.set_appearance_mode(self.theme.lower())
         self.minsize(300, 300)
@@ -600,26 +633,211 @@ class App(ctk.CTk):
 class AutoHideScrollableFrame(ctk.CTkScrollableFrame):
     def __init__(self, master, delay: int = 3000, **kwargs):
         super().__init__(master, **kwargs)
+
         self.delay = delay
         self._hide_job = None
+        self._bindings = []
 
         for event in ("<Motion>", "<MouseWheel>", "<B1-Motion>"):
-            self.bind_all(event, self._on_activity, add="+")
+            func_id = self.bind_all(event, self._on_activity, add="+")
+            self._bindings.append((event, func_id))
 
         self._restart_timer()
 
     def _on_activity(self, event):
-        # ignore activity elsewhere in the app
-        if not str(event.widget).startswith(str(self._parent_frame)):
+        if not self.winfo_exists():
+            return
+
+        # Ignore activity outside this frame and its children.
+        if not str(event.widget).startswith(str(self)):
             return
 
         self._scrollbar.grid()
         self._restart_timer()
 
     def _restart_timer(self):
+        if not self.winfo_exists():
+            return
+
         if self._hide_job is not None:
             self.after_cancel(self._hide_job)
-        self._hide_job = self.after(self.delay, self._scrollbar.grid_remove)
+
+        self._hide_job = self.after(
+            self.delay,
+            self._hide_scrollbar
+        )
+
+    def _hide_scrollbar(self):
+        self._hide_job = None
+
+        if self.winfo_exists():
+            self._scrollbar.grid_remove()
+
+    def destroy(self):
+        # Cancel any pending timer.
+        if self._hide_job is not None:
+            self.after_cancel(self._hide_job)
+            self._hide_job = None
+
+        # Remove only this instance's global event bindings.
+        for event, func_id in self._bindings:
+            self._unbind(("bind", "all", event), func_id)
+
+        self._bindings.clear()
+
+        super().destroy()
+
+
+class Library(ctk.CTkFrame):
+    def __init__(self, master, songs: dict[str, dict], **kwargs):
+        super().__init__(master, **kwargs)
+
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(0, weight=1)
+
+        app = self.winfo_toplevel()
+        dark = app.theme.lower() == "dark"
+
+        # Theme colours
+        colours = {
+            "background": "#242424" if dark else "#FFFFFF",
+            "foreground": "#F2F2F2" if dark else "#202020",
+            "alternate": "#2D2D2D" if dark else "#F0F0F0",
+            "heading": "#303030" if dark else "#D9D9D9",
+            "heading_hover": "#404040" if dark else "#C8C8C8",
+            "selected": "#1F6AA5",
+            "selected_text": "#FFFFFF"
+        }
+
+        # Configure ttk styling
+        style = ttk.Style(self)
+        style.theme_use("default")
+
+        style.configure(
+            "Treeview",
+            background=colours["background"],
+            foreground=colours["foreground"],
+            fieldbackground=colours["background"],
+            rowheight=34,
+            borderwidth=0,
+            font=(app.font_family, 12)
+        )
+
+        style.map(
+            "Treeview",
+            background=[("selected", colours["selected"])],
+            foreground=[("selected", colours["selected_text"])]
+        )
+
+        style.configure(
+            "Treeview.Heading",
+            background=colours["heading"],
+            foreground=colours["foreground"],
+            relief="flat",
+            borderwidth=0,
+            padding=(10, 9),
+            font=(app.font_family, 12, "bold")
+        )
+
+        style.map(
+            "Treeview.Heading",
+            background=[("active", colours["heading_hover"])]
+        )
+
+        # Table columns
+        columns = ("song", "artist", "album", "time", "rating", "plays")
+
+        self.tree = ttk.Treeview(
+            self,
+            columns=columns,
+            show="headings",
+            style="Treeview",
+            selectmode="browse"
+        )
+
+        headings = {
+            "song": "Song",
+            "artist": "Artist",
+            "album": "Album",
+            "time": "Time (mm:ss)",
+            "rating": "Rating",
+            "plays": "Plays"
+        }
+
+        widths = {
+            "song": 250,
+            "artist": 180,
+            "album": 180,
+            "time": 110,
+            "rating": 80,
+            "plays": 80
+        }
+
+        for column in columns:
+            self.tree.heading(column, text=headings[column])
+
+            self.tree.column(
+                column,
+                width=widths[column],
+                minwidth=60,
+                anchor="w"
+            )
+
+        # Alternating row colours
+        self.tree.tag_configure(
+            "evenrow",
+            background=colours["background"],
+            foreground=colours["foreground"]
+        )
+
+        self.tree.tag_configure(
+            "oddrow",
+            background=colours["alternate"],
+            foreground=colours["foreground"]
+        )
+
+        # Scrollbar
+        scrollbar = ttk.Scrollbar(
+            self,
+            orient="vertical",
+            command=self.tree.yview
+        )
+
+        self.tree.configure(yscrollcommand=scrollbar.set)
+
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        scrollbar.grid(row=0, column=1, sticky="ns")
+
+        # Populate table
+        for index, song in enumerate(songs.values()):
+            duration = song.get("duration_seconds")
+
+            if duration is None and song.get("duration_ms") is not None:
+                duration = song["duration_ms"] // 1000
+
+            if duration is not None:
+                minutes, seconds = divmod(int(duration), 60)
+                time_text = f"{minutes:02d}:{seconds:02d}"
+            else:
+                time_text = "—"
+
+            values = (
+                song.get("name", "Unknown"),
+                song.get("artist", "Unknown"),
+                song.get("album") or "—",
+                time_text,
+                song.get("rating") if song.get("rating") is not None else "—",
+                song.get("plays", 0)
+            )
+
+            tag = "evenrow" if index % 2 == 0 else "oddrow"
+
+            self.tree.insert(
+                "",
+                "end",
+                values=values,
+                tags=(tag,)
+            )
 
 
 class CollapsibleSection(ctk.CTkFrame):
@@ -633,18 +851,18 @@ class CollapsibleSection(ctk.CTkFrame):
         header.grid(row=0, column=0, sticky="ew")
         header.grid_columnconfigure(0, weight=1)
 
-        self.toggle_btn = ctk.CTkButton(header, text=f"▾  {title}", anchor="w",
+        self.toggle_btn = ctk.CTkButton(header, text=f"▾  {title}", anchor="w", text_color=TEXT_COLOUR,
                                         fg_color="transparent", command=self.toggle)
         self.toggle_btn.grid(row=0, column=0, sticky="ew", padx=2, pady=2)
 
-        ctk.CTkButton(header, text="+", width=28, fg_color="transparent",
+        ctk.CTkButton(header, text="+", width=28, fg_color="transparent", text_color=TEXT_COLOUR,
                       command=on_add).grid(row=0, column=1, padx=2)
 
         self.body = ctk.CTkFrame(self, fg_color="transparent")
         self.body.grid(row=1, column=0, sticky="ew")
 
     def add_item(self, text: str, command=None, image=None):
-        ctk.CTkButton(self.body, text=text, image=image, anchor="w",
+        ctk.CTkButton(self.body, text=text, image=image, anchor="w", text_color=TEXT_COLOUR,
                       fg_color="transparent", command=command).pack(fill="x", padx=(20, 2), pady=1)
 
     def toggle(self):
@@ -692,14 +910,16 @@ class LeftSidebar(AutoHideScrollableFrame):
         method(self.songs)
 
 
-class MainPanel(AutoHideScrollableFrame):
+class MainPanel(ctk.CTkFrame):
     """Main panel for displaying content"""
     def __init__(self, master, **kwargs):
         super().__init__(master, **kwargs)
-        self._scrollbar.configure(width=SCROLLBAR_WIDTH)
+        self.update_idletasks()
+
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
         self.tl = self.winfo_toplevel()
+
 
     def update_frame(self, dt: float):
         pass
@@ -707,6 +927,7 @@ class MainPanel(AutoHideScrollableFrame):
     def clear(self):
         for widget in self.winfo_children():
             widget.destroy()
+
 
     def show_songs(self, songs):
         self.clear()
@@ -721,15 +942,14 @@ class MainPanel(AutoHideScrollableFrame):
                 self, text="Let's Begin!",
                 command=lambda: Setup(self.tl).start(),
             ).pack(anchor="center", pady=100)
+
             return
 
-        box = ctk.CTkTextbox(self, width=500, height=300)
-        box.pack(padx=20, pady=20, fill="both", expand=True)
-
-        for entry in songs.values():
-            box.insert("end", f'{entry["name"]} - {entry["artist"]}\n')
-
-        box.configure(state="disabled")
+        # starts the library view with the user's songs
+        Library(self, songs).pack(
+            fill="both",
+            expand=True
+        )
 
 
 class RightSidebar(AutoHideScrollableFrame):

@@ -20,18 +20,19 @@ class GetAudioMetadata:
             "User-Agent": "PyTunes/1.0"
         })
 
-        self.cacheLoc = FileIO.f_io.Read().read()['cacheLoc']
-        cache = self.cacheLoc
+        self.cacheLoc = FileIO.f_io.Read().read()["cacheLoc"]
 
-        try:
-            with open(cache, 'r') as c:
-                self.cache = c.readlines()
+        cache_path = Path(self.cacheLoc)
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
 
-        except FileNotFoundError:
-            os.mkdir(cache.split('/')[0])
-
-            with open(cache, 'tx+') as c:
-                self.cache = c.readlines()
+        if cache_path.exists():
+            try:
+                with cache_path.open("r", encoding="utf-8") as c:
+                    self.cache = json.load(c)
+            except (json.JSONDecodeError, OSError):
+                self.cache = {}
+        else:
+            self.cache = {}
                 
 
     @staticmethod
@@ -53,6 +54,17 @@ class GetAudioMetadata:
 
     def search_song(self, song_id, name, artist, on_wait=None):
         url = "https://itunes.apple.com/search"
+
+        song_id = str(song_id)
+
+        # Check cache before making an API request
+        cached = self.cache.get(str(song_id))
+
+        if cached is not None and "duration_ms" in cached:
+            lg.info(f"Cache hit: {name} - {artist}")
+            return cached
+
+        lg.info(f"Cache miss: {name} - {artist}")
 
         params = {
             "term": f"{name} {artist}",
@@ -148,11 +160,17 @@ class GetAudioMetadata:
                 best_match = result
 
         if not best_match or best_score < 0.65:
-            return {
+            result = {
                 "album": None,
                 "coverImg": None,
-                "genre": None
+                "genre": None,
+                "duration_ms": None
             }
+
+            self.cache[song_id] = result
+            self._save_cache()
+
+            return result
 
         artwork = best_match.get("artworkUrl100")
 
@@ -162,13 +180,21 @@ class GetAudioMetadata:
                 "100x100bb",
                 "600x600bb"
             ) if artwork else None,
-            "genre": best_match.get("primaryGenreName")
+            "genre": best_match.get("primaryGenreName"),
+            "duration_ms": best_match.get("trackTimeMillis")
         }
 
-        with open(self.cacheLoc, 'a+') as cache_W:
-            cache_W.writelines(f"\n[{song_id}]\n{result}\n")
+        self.cache[song_id] = result
+        self._save_cache()
 
         return result
+
+    def _save_cache(self):
+        cache_path = Path(self.cacheLoc)
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+
+        with cache_path.open("w", encoding="utf-8") as c:
+            json.dump(self.cache, c, indent=4)
 
 
 def download(search: str, folder: str = "downloads") -> bool:
