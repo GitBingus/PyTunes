@@ -774,6 +774,16 @@ class MainPanel(AutoHideScrollableFrame):
             )
             welcomeButton.pack(anchor='center', pady=100)
 
+            return
+
+        box = ctk.CTkTextbox(self, width=500, height=300)
+        box.pack(padx=20, pady=20, fill="both", expand=True)
+
+        for entry in songs.values():
+            box.insert("end", f'{entry["name"]} - {entry["artist"]}\n')
+
+        box.configure(state="disabled")  # read-only
+
 
 class RightSidebar(AutoHideScrollableFrame):
     """Right sidebar for properties and settings"""

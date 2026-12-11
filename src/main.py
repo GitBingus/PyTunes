@@ -14,7 +14,6 @@ def run():
 
         logger.info("Reading settings file")
         file = readHandler.read()
-        logger.debug(f"{file=}")
 
         if not file: # sets default 
             logger.debug("Settings file empty, generating defaults")
