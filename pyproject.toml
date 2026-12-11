@@ -1,0 +1,21 @@
+[project]
+name = "pytunes"
+version = "0.1.0"
+description = "A Python music player"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "audioop-lts; python_version >= '3.13'",
+    "beautifulsoup4",
+    "customtkinter",
+    "python-dotenv",
+    "requests",
+    "spotipy",
+    "yt-dlp",
+    "pydub",
+]
+
+[tool.uv]
+# PyTunes is currently run as an application from its source tree,
+# rather than being built and installed as a distributable package.
+package = false
