@@ -16,6 +16,139 @@ SCROLLBAR_WIDTH = 10
 
 TEXT_COLOUR = "#FFFFFF"  # default, updated in App.__init__() based on theme
 
+
+
+class CTkMenu(ctk.CTkFrame):
+    MAX_HEIGHT = 200
+    MENU_WIDTH = 180
+
+    def __init__(self, master, **kwargs):
+        super().__init__(
+            master,
+            width=self.MENU_WIDTH,
+            height=50,
+            corner_radius=8,
+            fg_color=("gray90", "gray14"),
+            **kwargs
+        )
+
+        # Prevent children from determining the outer frame size.
+        self.pack_propagate(False)
+
+        # Inner scrollable area.
+        self.content = ctk.CTkScrollableFrame(
+            self,
+            width=self.MENU_WIDTH,
+            height=self.MAX_HEIGHT,
+            corner_radius=8,
+            fg_color="transparent",
+            bg_color='transparent'
+        )
+        self.content.pack(fill="both", expand=True)
+
+        self.options = []
+
+        self.master.bind_all(
+            "<Button-1>",
+            self._dismiss_on_click,
+            add="+"
+        )
+
+        self.master.bind_all(
+            "<Escape>",
+            self._dismiss_on_escape,
+            add="+"
+        )
+
+        self.place_forget()
+
+    def add_command(self, label: str, command=None):
+        def on_click():
+            self.hide()
+            if command:
+                command()
+
+        button = ctk.CTkButton(
+            self.content,
+            text=label,
+            anchor="w",
+            fg_color="transparent",
+            hover_color=("gray80", "gray25"),
+            command=on_click
+        )
+
+        button.pack(fill="x", padx=4, pady=2)
+        self.options.append(button)
+
+        self._update_size()
+
+    def _update_size(self):
+        self.update_idletasks()
+
+        content_height = sum(
+            option.winfo_reqheight() + 4
+            for option in self.options
+        ) + 8
+
+        self.menu_height = min(
+            content_height,
+            self.MAX_HEIGHT
+        )
+
+    def show_at(self, x_root: int, y_root: int):
+        self.master.update_idletasks()
+        self._update_size()
+
+        width = self.MENU_WIDTH
+        height = self.menu_height
+
+        # Set outer frame dimensions.
+        self.configure(
+            width=width,
+            height=height
+        )
+
+        parent = self.master
+
+        x = x_root - parent.winfo_rootx()
+        y = y_root - parent.winfo_rooty()
+
+        # Keep inside screen boundaries.
+        if x_root + width > self.winfo_screenwidth():
+            x -= x_root + width - self.winfo_screenwidth()
+
+        if y_root + height > self.winfo_screenheight():
+            y -= y_root + height - self.winfo_screenheight()
+
+        self.place(x=x, y=y)
+        self.lift()
+
+    def hide(self):
+        self.place_forget()
+
+    def _dismiss_on_click(self, event):
+        if not self.winfo_ismapped():
+            return
+
+        x = self.winfo_rootx()
+        y = self.winfo_rooty()
+        width = self.winfo_width()
+        height = self.winfo_height()
+
+        inside = (
+            x <= event.x_root < x + width
+            and y <= event.y_root < y + height
+        )
+
+        if not inside:
+            self.hide()
+
+    def _dismiss_on_escape(self, event):
+        if self.winfo_ismapped():
+            self.hide()
+
+
+
 class SongTable(ctk.CTkScrollableFrame):
     def __init__(self, master, songs: list[dict], **kwargs):
         super().__init__(master, **kwargs)
@@ -28,6 +161,7 @@ class SongTable(ctk.CTkScrollableFrame):
         for song in songs:
             self.add_song(song)
 
+
     def add_song(self, song: dict):
         row = len(self.rows) + 1  # row 0 is the header
         var = ctk.BooleanVar(value=False)
@@ -37,6 +171,7 @@ class SongTable(ctk.CTkScrollableFrame):
             row=row, column=1, sticky="ew", padx=5)
 
         self.rows.append((var, song))
+
 
     def get_selected(self) -> list[dict]:
         return [song for var, song in self.rows if var.get()]
@@ -468,6 +603,12 @@ class App(ctk.CTk):
     def __init__(self):
         super().__init__()
 
+        self.selected_song_id = None
+        self.current_song_id = None
+
+        self.is_playing = False
+        self.player = None
+
         if self.useScreenDimsForWH:
             w, h = self._get_screen_dim()
         else:
@@ -494,12 +635,30 @@ class App(ctk.CTk):
         self.grid_rowconfigure(0, weight=0)
         self.grid_rowconfigure(1, weight=1)
 
-        self.toolbar = ctk.CTkFrame(self, height=125, corner_radius=0)
-        self.toolbar.grid(row=0, column=0, columnspan=3, sticky="ew")
+        TOOLBAR_HEIGHT = 160
+
+        self.toolbar = ctk.CTkFrame(
+            self,
+            height=TOOLBAR_HEIGHT,
+            corner_radius=0
+        )
+
+        self.toolbar.grid(
+            row=0,
+            column=0,
+            columnspan=3,
+            sticky="ew"
+        )
+
         self.toolbar.grid_propagate(False)
 
         self.music_control = MusicControl(self.toolbar)
-        self.music_control.pack(side="left", padx=15)
+        self.music_control.pack(
+            side="left",
+            padx=25,
+            fill="y",
+            pady=20
+        )
 
         self.import_progress = ctk.CTkLabel(
             self.toolbar,
@@ -534,12 +693,6 @@ class App(ctk.CTk):
         self.after(0, self.heartbeat)
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.bind("<Configure>", self.on_resize)
-
-        self.selected_song_id = None
-        self.current_song_id = None
-
-        self.is_playing = False
-        self.player = None
 
     # helpers
 
@@ -589,6 +742,7 @@ class App(ctk.CTk):
 
         # Find which row was double-clicked.
         song_id = tree.identify_row(event.y)
+        self.song_ID = song_id
 
         if not song_id:
             return
@@ -615,6 +769,10 @@ class App(ctk.CTk):
     # playback
 
     def play_song(self, song_id: str):
+        self.import_progress.configure(
+            text=""
+        )
+
         if song_id not in self.songs:
             lg.warning(f"Song ID {song_id} not found in library")
             return
@@ -626,8 +784,11 @@ class App(ctk.CTk):
         lg.info(f"Playing: {name} - {artist}")
 
         try:
-            self.player = sound.Play(song_id)
+            self.player = sound.Play(song_id, self.songs)
             self.current_song_id = song_id
+            self.music_control.song_ID = song_id
+
+            self.music_control.update_song_info(song_id)
             self.is_playing = True
 
             self.music_control.play_button.configure(
@@ -663,6 +824,28 @@ class App(ctk.CTk):
         self.music_control.play_button.configure(
             image=self.music_control.pause_icon
         )
+
+
+    def rewind(self):
+        """
+        If song progess is < 5 seconds:
+            play previous song
+
+        else:
+            restart song
+        """
+        self.player.rewind()
+
+
+    def forward(self):
+        """
+        Plays next song
+        When the song list ends:
+            if loop is enabled: repeat
+            else: stop playback (unless shuffle is enabled)
+        """
+        self.player.forward()
+
 
     # downloads
 
@@ -855,9 +1038,16 @@ class MusicControl(ctk.CTkFrame):
         self.theme_text_colour = 'purple'
 
         self.app = self.winfo_toplevel()
+        self.configure(fg_color="transparent")
+
+        # init icons in order
+
+        self.rewind_icon = self._load_icon("skip-back", 20, self.theme_text_colour)
 
         self.play_icon = self._load_icon("play", 24, self.theme_text_colour)
         self.pause_icon = self._load_icon("pause", 24, self.theme_text_colour)
+
+        self.next_icon = self._load_icon("skip-forward", 20, self.theme_text_colour)
 
         self.volume_slider = ctk.CTkSlider(
             self.app.toolbar,
@@ -873,7 +1063,10 @@ class MusicControl(ctk.CTkFrame):
         self.volume_icon = self._load_icon("volume-2", 24, self.theme_text_colour)
         self.mute_icon = self._load_icon("volume-x", 24, self.theme_text_colour)
 
+        self.song_ID = None
+
         self._init_buttons()
+        self._init_song_info()
 
 
     def set_volume(self, value):
@@ -917,7 +1110,23 @@ class MusicControl(ctk.CTkFrame):
         )
 
     def _init_buttons(self):
-        """Create and arrange playback buttons."""
+        """
+        Create and arrange playback buttons
+        Place in horizontal order
+        """
+
+        self.rewind_button = ctk.CTkButton(
+            self,
+            image=self.rewind_icon,
+            text="",
+            width=30,
+            height=30,
+            fg_color="transparent",
+            hover_color=("gray85", "gray20"),
+            command=self._rewind
+        )
+
+        self.rewind_button.pack(side="left", padx=(5, 10))
 
         self.play_button = ctk.CTkButton(
             self,
@@ -932,6 +1141,19 @@ class MusicControl(ctk.CTkFrame):
 
         self.play_button.pack(side="left", padx=5)
 
+        self.next_button = ctk.CTkButton(
+            self,
+            image=self.next_icon,
+            text="",
+            width=30,
+            height=30,
+            fg_color="transparent",
+            hover_color=("gray85", "gray20"),
+            command=self._forward
+        )
+
+        self.next_button.pack(side="left", padx=(10, 5))
+
         self.volume_label = ctk.CTkLabel(
             self.app.toolbar,
             image=self.volume_icon,
@@ -939,6 +1161,84 @@ class MusicControl(ctk.CTkFrame):
         )
 
         self.volume_label.pack(side="right", padx=3)
+
+
+    def _init_song_info(self):
+        self.song_info_frame = ctk.CTkFrame(
+            self.app.toolbar,
+            fg_color="transparent"
+        )
+        self.song_info_frame.place(
+            relx=0.5,
+            rely=0.5,
+            anchor="center"
+        )
+
+        # Horizontal container for artwork and text
+        self.song_details_frame = ctk.CTkFrame(
+            self.song_info_frame,
+            fg_color="transparent"
+        )
+        self.song_details_frame.pack()
+
+        self.album_art = ctk.CTkLabel(
+            self.song_details_frame,
+            text="",
+            image=None
+        )
+        self.album_art.pack(side="left", padx=(0, 12))
+
+        # Container for song title and artist
+        self.song_text_frame = ctk.CTkFrame(
+            self.song_details_frame,
+            fg_color="transparent"
+        )
+        self.song_text_frame.pack(side="left")
+
+        self.song_name_label = ctk.CTkLabel(
+            self.song_text_frame,
+            text="Nothing Playing",
+            font=(self.app.font_family, 20, "bold"),
+            anchor="w"
+        )
+        self.song_name_label.pack(anchor="w")
+
+        self.artist_label = ctk.CTkLabel(
+            self.song_text_frame,
+            text="",
+            font=(self.app.font_family, 14),
+            anchor="w"
+        )
+        self.artist_label.pack(anchor="w")
+
+
+    def update_song_info(self, song_id: str):
+        self.song_ID = song_id
+        song = self.app.songs[song_id]
+
+        self.album_art_image = self._load_album_art(
+            song["coverImg"],
+            (75, 75)
+        )
+
+        self.album_art.configure(image=self.album_art_image)
+        self.song_name_label.configure(text=song["name"])
+        self.artist_label.configure(text=f"{song['artist']} | {song['album']}")                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                
+
+
+    def _load_album_art(self, url: str, size: tuple[int, int]):
+        response = requests.get(url, timeout=10)
+        response.raise_for_status()
+
+        image = Image.open(io_P.BytesIO(response.content))
+        image = image.resize(size, Image.Resampling.LANCZOS)
+
+        return ctk.CTkImage(
+            light_image=image,
+            dark_image=image,
+            size=size
+        )
+
 
     def _toggle_playback(self):
         if self.app.is_playing:
@@ -951,6 +1251,14 @@ class MusicControl(ctk.CTkFrame):
                 return
 
             self.app.resume_song()
+
+
+    def _rewind(self):
+        self.app.rewind()
+
+
+    def _forward(self):
+        self.app.forward()
 
 
 class AutoHideScrollableFrame(ctk.CTkScrollableFrame):
@@ -1124,6 +1432,15 @@ class Library(ctk.CTkFrame):
             "plays": 80
         }
 
+        self.song_menu = CTkMenu(self.winfo_toplevel())
+
+        self.song_menu.add_command(
+            label="Play",
+            command=lambda: self.app.play_song(self.context_song_id)
+        )
+
+        self.tree.bind("<Button-3>", self._song_context_menu)
+
         for column in columns:
             self.tree.heading(column, text=headings[column])
 
@@ -1148,16 +1465,13 @@ class Library(ctk.CTkFrame):
         )
 
         # Scrollbar
-        scrollbar = ttk.Scrollbar(
+        ttk.Scrollbar(
             self,
             orient="vertical",
             command=self.tree.yview
-        )
+        ) 
 
-        self.tree.configure(yscrollcommand=scrollbar.set)
-
-        self.tree.grid(row=0, column=0, sticky="nsew")
-        scrollbar.grid(row=0, column=1, sticky="ns")
+        self.tree.grid(row=0, column=0, columnspan=2, sticky="nsew")
 
         # Populate table
         for index, (song_id, song) in enumerate(songs.items()):
@@ -1167,12 +1481,12 @@ class Library(ctk.CTkFrame):
                 minutes, seconds = divmod(int(duration) // 1000, 60)
                 time_text = f"{minutes:02d}:{seconds:02d}"
             else:
-                time_text = "—"
+                time_text = "-"
 
             values = (
                 song.get("name", "Unknown"),
                 song.get("artist", "Unknown"),
-                song.get("album") or "—",
+                song.get("album") or "-",
                 time_text,
                 song.get("rating") if song.get("rating") is not None else "—",
                 song.get("plays", 0)
@@ -1190,6 +1504,20 @@ class Library(ctk.CTkFrame):
 
         self.app = self.winfo_toplevel()
         self.app.register_song_tree(self.tree)
+
+
+    def _song_context_menu(self, event):
+        song_id = self.tree.identify_row(event.y)
+
+        if not song_id:
+            return
+
+        self.context_song_id = song_id
+        self.tree.selection_set(song_id)
+        self.tree.focus(song_id)
+
+        self.song_menu.show_at(event.x_root, event.y_root)
+
 
 class CollapsibleSection(ctk.CTkFrame):
     def __init__(self, master, title: str, on_add=None):
@@ -1212,9 +1540,21 @@ class CollapsibleSection(ctk.CTkFrame):
         self.body = ctk.CTkFrame(self, fg_color="transparent")
         self.body.grid(row=1, column=0, sticky="ew")
 
+
     def add_item(self, text: str, command=None, image=None):
-        ctk.CTkButton(self.body, text=text, image=image, anchor="w", text_color=TEXT_COLOUR,
-                      fg_color="transparent", command=command).pack(fill="x", padx=(20, 2), pady=1)
+        button = ctk.CTkButton(
+            self.body,
+            text=text,
+            image=image,
+            anchor="w",
+            text_color=TEXT_COLOUR,
+            fg_color="transparent",
+            command=command
+        )
+        button.pack(fill="x", padx=(20, 2), pady=1)
+
+        return button
+
 
     def toggle(self):
         self.expanded = not self.expanded
@@ -1243,8 +1583,22 @@ class LeftSidebar(AutoHideScrollableFrame):
         for name in plist_fromFile:
             playlists.add_item(name, command=lambda n=name: self.onclick(n))
 
-        for item in ["Songs"]:
-            library.add_item(item, command=lambda c=item: self.onclick(c))
+        self.songs_button = library.add_item(
+            "Songs",
+            command=lambda: self.onclick("Songs")
+        )
+
+        self.songs_menu = CTkMenu(self.winfo_toplevel())
+
+        self.songs_menu.add_command(
+            label="Open Songs",
+            command=lambda: self.onclick("Songs")
+        )
+
+        self.songs_button.bind(
+            "<Button-3>",
+            lambda event: self.songs_menu.show_at(event.x_root, event.y_root)
+        )
 
     def update_frame(self, dt: float):
         pass
@@ -1310,11 +1664,11 @@ class RightSidebar(AutoHideScrollableFrame):
         self._scrollbar.configure(width=SCROLLBAR_WIDTH)
         self.grid_columnconfigure(0, weight=1)
 
+
     def update_frame(self, dt: float):
         pass
 
 
 def run():
     gui = App()
-
     gui.mainloop()

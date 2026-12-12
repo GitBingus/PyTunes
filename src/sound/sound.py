@@ -430,9 +430,11 @@ class readAppleMusic:
 
 
 class Play:
-    def __init__(self, song_ID: int):
-        self.song_ID = song_ID
+    def __init__(self, song_ID: int, songs):
+        self.song_ID: int = song_ID
         self._play()
+
+        self.songs = songs
 
     def _play(self):
         try:
@@ -453,11 +455,42 @@ class Play:
     def stop(self):
         pygame.mixer.music.stop()
 
+
     def pause(self):
         pygame.mixer.music.pause()
 
+
     def unpause(self):
         pygame.mixer.music.unpause()
+
+
+    def rewind(self):
+        print(self.elapsed)
+
+        if 2 <= self.elapsed <= 5:
+            pygame.mixer.music.rewind()
+
+        else:
+            last_song_id = next(reversed(self.songs), 1000)
+            self.song_ID: int = (
+                int(self.song_ID)- 1 if int(self.song_ID) - 1 >= 1000
+                else last_song_id
+            )
+
+            self._play()
+
+    def forward(self):
+        song_ids = list(self.songs.keys())
+        current_index = song_ids.index(str(self.song_ID))
+
+        next_song_id = song_ids[(current_index + 1) % len(song_ids)]
+
+        self.song_ID = next_song_id
+        self._play()
+
+    @property
+    def elapsed(self):
+        return pygame.mixer.music.get_pos() / 1000
 
 
 if __name__ == '__main__': 

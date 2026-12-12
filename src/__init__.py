@@ -20,6 +20,7 @@ from difflib import SequenceMatcher
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from tkinter import ttk
+import tkinter as tk
 from typing import Any, Tuple
 from urllib.parse import urlparse
 
