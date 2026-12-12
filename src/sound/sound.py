@@ -20,9 +20,7 @@ def find_audio(song_id: int, folder: str = "downloads") -> Path | None:
 
     for file in folder_path.glob(f"{song_id}.*"):
         if file.is_file() and file.suffix.lower() in AUDIO_TYPES:
-            print(file)
-
-            return file
+            return file # SONG CHANGE HERE
 
     return None
 
@@ -432,11 +430,19 @@ class readAppleMusic:
 class Play:
     def __init__(self, song_ID: int, songs):
         self.song_ID: int = song_ID
-        self._play()
-
         self.songs = songs
 
+        self._offset = 0.0      # where in the track playback (re)started, in seconds
+        self._paused = False
+
+        self._play()
+
     def _play(self):
+        self._offset = 0.0
+        self.duration = 0.0
+        self._paused = False
+        self._started = False
+
         try:
             audio_file = find_audio(self.song_ID)
 
@@ -445,39 +451,77 @@ class Play:
                     f"Audio file for {self.song_ID} not found"
                 )
 
+            self.duration = self._read_duration(audio_file)
+
             pygame.mixer.music.load(str(audio_file))
             pygame.mixer.music.play()
+            self._started = True   # only once playback really began
 
         except Exception as e:
             lg.error(f"Error playing {self.song_ID}: {e}")
 
 
+    def _read_duration(self, audio_file: Path) -> float:
+        """Length of the actual file, falling back to the iTunes figure."""
+        try:
+            audio = MutagenFile(audio_file)
+            if audio is not None and audio.info.length:
+                return float(audio.info.length)
+        except Exception as e:
+            lg.warning(f"Couldn't read length of {audio_file}: {e}")
+
+        ms = self.songs.get(str(self.song_ID), {}).get("duration_ms")
+        return ms / 1000 if ms else 0.0
+
+
     def stop(self):
         pygame.mixer.music.stop()
+        self._started = False
 
 
     def pause(self):
+        self._paused = True
         pygame.mixer.music.pause()
 
 
     def unpause(self):
+        self._paused = False
         pygame.mixer.music.unpause()
 
 
+    @property
+    def position(self) -> float:
+        """Seconds into the track, including any seek offset."""
+        return self._offset + max(pygame.mixer.music.get_pos(), 0) / 1000
+
+    @property
+    def finished(self) -> bool:
+        """True once the track has played to its end (not paused, not failed)."""
+        return (
+            self._started
+            and not self._paused
+            and not pygame.mixer.music.get_busy()
+        )
+
+    def seek(self, seconds: float):
+        limit = max(self.duration - 0.25, 0.0)
+        self._offset = max(0.0, min(seconds, limit))
+        pygame.mixer.music.play(start=self._offset)
+        if self._paused:
+            pygame.mixer.music.pause()
+
+
     def rewind(self):
-        print(self.elapsed)
+        """Restart the song if more than 5 seconds in, otherwise go to the previous one."""
+        if self.position > 5:
+            self.seek(0.0)
+            return
 
-        if 2 <= self.elapsed <= 5:
-            pygame.mixer.music.rewind()
+        song_ids = list(self.songs.keys())
+        current_index = song_ids.index(str(self.song_ID))
 
-        else:
-            last_song_id = next(reversed(self.songs), 1000)
-            self.song_ID: int = (
-                int(self.song_ID)- 1 if int(self.song_ID) - 1 >= 1000
-                else last_song_id
-            )
-
-            self._play()
+        self.song_ID = song_ids[(current_index - 1) % len(song_ids)]
+        self._play()
 
     def forward(self):
         song_ids = list(self.songs.keys())
@@ -490,7 +534,7 @@ class Play:
 
     @property
     def elapsed(self):
-        return pygame.mixer.music.get_pos() / 1000
+        return self.position
 
 
 if __name__ == '__main__': 

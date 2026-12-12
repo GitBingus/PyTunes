@@ -24,6 +24,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from typing import Any, Tuple
 from urllib.parse import urlparse
+from mutagen import File as MutagenFile
 
 # ==========================================
 # Third-party libraries

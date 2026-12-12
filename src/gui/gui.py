@@ -19,6 +19,10 @@ TEXT_COLOUR = "#FFFFFF"  # default, updated in App.__init__() based on theme
 LEFT_SIDEBAR_WIDTH = 150
 RIGHT_SIDEBAR_BASE_WIDTH = 180
 
+def format_clock(seconds: float) -> str:
+    minutes, secs = divmod(int(max(seconds, 0)), 60)
+    return f"{minutes:02d}:{secs:02d}"
+
 class CTkMenu(ctk.CTkFrame):
     MAX_HEIGHT = 200
     MENU_WIDTH = 180
@@ -148,6 +152,64 @@ class CTkMenu(ctk.CTkFrame):
         if self.winfo_ismapped():
             self.hide()
 
+
+class ProgressBar(ctk.CTkFrame):
+    """Seekable progress bar with an 'elapsed / total' label."""
+
+    def __init__(self, master, on_seek, **kwargs):
+        super().__init__(master, fg_color="transparent", **kwargs)
+
+        self.on_seek = on_seek
+        self.duration = 0.0
+        self.dragging = False
+
+        # Tiny requested width so it never forces the sidebar wider;
+        # fill="x" stretches it to the real width.
+        self.slider = ctk.CTkSlider(
+            self, from_=0, to=1, width=10,
+            command=self._on_slide, state="disabled"
+        )
+        self.slider.set(0)
+        self.slider.pack(fill="x")
+
+        self.time_label = ctk.CTkLabel(
+            self, text="00:00 / 00:00", font=(self.winfo_toplevel().font_family, 12)
+        )
+        self.time_label.pack()
+
+        self.slider.bind("<Button-1>", self._on_press)
+        self.slider.bind("<ButtonRelease-1>", self._on_release)
+
+    def update_state(self, position: float, duration: float):
+        """Called by the app on a timer."""
+        if duration != self.duration:
+            self.duration = duration
+            self.slider.configure(state="normal" if duration > 0 else "disabled")
+
+        if self.dragging:  # don't fight the user's finger
+            return
+
+        self.slider.set(min(position / duration, 1) if duration > 0 else 0)
+        self._show(position, duration)
+
+    def _show(self, position: float, duration: float):
+        self.time_label.configure(
+            text=f"{format_clock(position)} / {format_clock(duration)}"
+        )
+
+    def _on_slide(self, fraction: float):
+        # Fires on every click and drag movement: preview the time only.
+        self._show(fraction * self.duration, self.duration)
+
+    def _on_press(self, event):
+        if self.duration > 0:
+            self.dragging = True
+
+    def _on_release(self, event):
+        if not self.dragging:
+            return
+        self.dragging = False
+        self.on_seek(self.slider.get() * self.duration)
 
 
 class SongTable(ctk.CTkScrollableFrame):
@@ -608,6 +670,8 @@ class App(ctk.CTk):
         self.current_song_id = None
 
         self.is_playing = False
+        self.shuffle = False
+        self.loop = -1          # -1: off, 0: loop whole, 1: loop song
         self.player = None
 
         if self.useScreenDimsForWH:
@@ -844,24 +908,54 @@ class App(ctk.CTk):
 
 
     def rewind(self):
-        """
-        If song progess is < 5 seconds:
-            play previous song
-
-        else:
-            restart song
-        """
         self.player.rewind()
-
+        self._sync_current_song()
 
     def forward(self):
-        """
-        Plays next song
-        When the song list ends:
-            if loop is enabled: repeat
-            else: stop playback (unless shuffle is enabled)
-        """
         self.player.forward()
+        self._sync_current_song()
+
+    def seek(self, seconds: float):
+        if self.player is None:
+            return
+        self.player.seek(seconds)
+
+    def _sync_current_song(self):
+        song_id = str(self.player.song_ID)
+
+        if song_id == self.current_song_id:
+            return  # rewind just restarted the same song
+
+        self.current_song_id = song_id
+        self.music_control.song_ID = song_id
+        self.music_control.update_song_info(song_id)
+
+        self.is_playing = True
+        self.music_control.play_button.configure(
+            image=self.music_control.pause_icon
+        )
+
+    def _check_track_end(self):
+        if self.player is None or not self.player.finished:
+            return
+
+        # Loop song: restart the same track.
+        if self.loop == 1:
+            self.player.seek(0.0)
+            return
+
+        last_id = list(self.songs.keys())[-1]
+        at_end_of_list = str(self.player.song_ID) == last_id
+
+        # Loop off: the list has run out, so cue the last song at 0:00, paused.
+        if at_end_of_list and self.loop == -1:
+            self.player.seek(0.0)
+            self.pause_song()
+            return
+
+        # Otherwise carry on. Play.forward() wraps round to the first song,
+        # which is exactly what "loop whole" (0) needs.
+        self.forward()
 
 
     # downloads
@@ -1025,6 +1119,7 @@ class App(ctk.CTk):
         self.after(max(1, round((self.FRAME_TIME - elapsed) * 1000)), self.heartbeat)
 
     def update_gui(self, dt: float):
+        self._check_track_end()
         self.fps_label.configure(text=f"FPS: {1 / dt if dt > 0 else 0:.1f}")
 
         self.left.update_frame(dt)
@@ -1090,6 +1185,10 @@ class MusicControl(ctk.CTkFrame):
         self.volume_slider.set(0.5)
         self.volume_slider.pack(side="right", padx=20)
 
+        self.loop0_icon = self._load_icon("repeat", 26, self.theme_text_colour)
+        self.loop1_icon = self._load_icon("repeat-1", 26, self.theme_text_colour)
+        self.notloop_icon = self._load_icon("repeat-off", 26, self.theme_text_colour)
+
         self.volume_icon = self._load_icon("volume-2", 24, self.theme_text_colour)
         self.mute_icon = self._load_icon("volume-x", 24, self.theme_text_colour)
 
@@ -1146,7 +1245,7 @@ class MusicControl(ctk.CTkFrame):
     def _init_buttons(self):
         """
         Create and arrange volume buttons
-        Place in horizontal order
+        Place in REVERSE horizontal order
         """
 
         self.volume_label = ctk.CTkLabel(
@@ -1202,6 +1301,19 @@ class MusicControl(ctk.CTkFrame):
             command=self._forward
         )
         self.next_button.grid(row=0, column=2, padx=4, pady=5)
+
+        self.loop_button = ctk.CTkButton(
+            self.app.toolbar,
+            image=self.notloop_icon,
+            text="",
+            corner_radius=20,
+            fg_color=("gray85", "gray20"),
+            hover_color=("gray75", "gray30"),
+            text_color=("gray10", "white"),
+            command=self._toggle_loop
+        )
+
+        self.loop_button.pack(side='right', padx=3, pady=5)
 
         self.app.after_idle(self.resize_controls)
 
@@ -1264,6 +1376,13 @@ class MusicControl(ctk.CTkFrame):
             image=self.next_icon
         )
 
+        self.loop_button.configure(
+            width=button_size,
+            height=button_size,
+            corner_radius=button_size // 2,
+            image=self._loop_icon()
+        )
+
     def _init_song_info(self, parent, prefix=""):
         song_info_frame = ctk.CTkFrame(
             parent,
@@ -1314,10 +1433,7 @@ class MusicControl(ctk.CTkFrame):
         self.song_ID = song_id
         song = self.app.songs[song_id]
 
-        aai_W = self.winfo_width()
-        aai_H = self.winfo_height()
-
-        print(aai_H, aai_W)
+        # print(aai_H, aai_W)
 
         self.album_art_image = self._load_album_art(
             song["coverImg"],
@@ -1365,6 +1481,20 @@ class MusicControl(ctk.CTkFrame):
                 return
 
             self.app.resume_song()
+
+
+    def _toggle_loop(self):
+        # -1 (off) -> 0 (loop whole) -> 1 (loop song) -> -1
+        self.app.loop = {-1: 0, 0: 1, 1: -1}[self.app.loop]
+        self.loop_button.configure(image=self._loop_icon())
+
+
+    def _loop_icon(self):
+        return {
+            -1: self.notloop_icon,
+            0: self.loop0_icon,
+            1: self.loop1_icon,
+        }[self.app.loop]
 
 
     def _rewind(self):
@@ -1893,6 +2023,11 @@ class RightSidebar(ctk.CTkFrame):
             pady=(10, 5)
         )
 
+        self._since_update = 0.0
+
+        self.progress = ProgressBar(self.progress_frame, on_seek=self.app.seek)
+        self.progress.pack(fill="x")
+
         # Playback controls
         self.controls_frame = ctk.CTkFrame(
             self,
@@ -1907,7 +2042,25 @@ class RightSidebar(ctk.CTkFrame):
         self.app.music_control.create_buttons(self.controls_frame)
 
     def update_frame(self, dt: float):
-        pass
+        # 60 redraws a second is pointless for a clock, so throttle to ~10Hz.
+        self._since_update += dt
+        if self._since_update < 0.1:
+            return
+        
+        self._since_update = 0.0
+
+        player = self.app.player
+        song_id = self.app.current_song_id
+
+        if player is None or song_id is None:
+            self.progress.update_state(0, 0)
+            return
+
+        duration = player.duration
+        position = min(player.position, duration) if duration else 0
+        self.progress.update_state(position, duration)
+
+        # print(song_id, duration, player.position, self.progress.dragging)
 
 
     def _on_sidebar_resize(self, event):
