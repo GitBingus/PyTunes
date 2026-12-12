@@ -1,36 +1,50 @@
-# src/__init__.py
+
+# ==========================================
+# Standard library
+# ==========================================
+
 import importlib as _importlib
-import pkgutil as _pkgutil
-from typing import Any, Tuple
-
-import time
-import customtkinter as ctk
-from tkinter import ttk     # for library view
-
-import plistlib
-import os
 import json
-import sys
+import os
+import plistlib
 import queue
-from difflib import SequenceMatcher
-from pathlib import Path
-
-import yt_dlp
+import re
+import subprocess
+import sys
 import threading
+import time
+import io as io_P
+
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from difflib import SequenceMatcher
-import re
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+from tkinter import ttk
+from typing import Any, Tuple
 from urllib.parse import urlparse
+
+# ==========================================
+# Third-party libraries
+# ==========================================
+
+from PIL import Image
+import customtkinter as ctk
+import pygame
 import pydub as pd
+import requests
+import simpleaudio as sa
 import spotipy
+import yt_dlp
+import cairosvg
+
+from bs4 import BeautifulSoup
+from dotenv import load_dotenv
 from spotipy.oauth2 import SpotifyOAuth
 
-import requests
-import json
-from bs4 import BeautifulSoup
 
-import subprocess
-from dotenv import load_dotenv
+# ==========================================
+# Internal modules
+# ==========================================
 
 from .logs import logger as lg
 from .FileIO import f_io as io

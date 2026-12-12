@@ -180,8 +180,12 @@ class Setup:
                 return
 
             confirm.configure(state="disabled")  # stops a second batch starting
-            searches = [f'{s["title"]} {s["artist"]}' for s in self.finalsongs.values()]
-            self.app.start_downloads(searches, on_finished=self._show_complete)
+            pending = self._assign_song_ids()
+
+            self.app.start_downloads(
+                pending,
+                on_finished=self._show_complete
+            )
 
         self._button("Add selected", lambda: add_songs(table.get_selected()))
         self._button("Add all", add_all)
@@ -262,8 +266,7 @@ class Setup:
                 name = song["title"]
                 artist = song["artist"]
 
-                song_id = self._fetch_songID_fromName(name, artist) or str(next_id)
-                next_id += 1
+                song_id = str(song["song_id"])
 
                 # This will wait and retry if iTunes returns 403 or 429.
                 # The song is not added until this lookup returns.
@@ -410,6 +413,40 @@ class Setup:
             return "That isn't a playlist link"
         return None
 
+    def _assign_song_ids(self):
+        data = io.Read().read()
+        existing_songs = data.get("songs") or {}
+
+        next_id = max(
+            (int(k) for k in existing_songs if k.isdigit()),
+            default=999
+        ) + 1
+
+        pending = []
+
+        for song in self.finalsongs.values():
+            # Check whether this song already exists.
+            song_id = next(
+                (
+                    sid for sid, saved in existing_songs.items()
+                    if (
+                        saved.get("name", "").casefold() == song["title"].casefold()
+                        and saved.get("artist", "").casefold() == song["artist"].casefold()
+                    )
+                ),
+                None
+            )
+
+            # Allocate a new ID if necessary.
+            if song_id is None:
+                song_id = str(next_id)
+                next_id += 1
+
+            song["song_id"] = str(song_id)
+            pending.append(song)
+
+        return pending
+
 
 class App(ctk.CTk):
     fname: str
@@ -426,7 +463,7 @@ class App(ctk.CTk):
     MIN_CENTRE_WIDTH = 350
     TARGET_FPS = 60
     FRAME_TIME = 1.0 / TARGET_FPS
-    MAX_WORKERS = 4
+    MAX_WORKERS = 10
 
     def __init__(self):
         super().__init__()
@@ -457,9 +494,12 @@ class App(ctk.CTk):
         self.grid_rowconfigure(0, weight=0)
         self.grid_rowconfigure(1, weight=1)
 
-        self.toolbar = ctk.CTkFrame(self, height=45, corner_radius=0)
+        self.toolbar = ctk.CTkFrame(self, height=125, corner_radius=0)
         self.toolbar.grid(row=0, column=0, columnspan=3, sticky="ew")
         self.toolbar.grid_propagate(False)
+
+        self.music_control = MusicControl(self.toolbar)
+        self.music_control.pack(side="left", padx=15)
 
         self.import_progress = ctk.CTkLabel(
             self.toolbar,
@@ -468,6 +508,14 @@ class App(ctk.CTk):
         )
 
         self.import_progress.pack(side="right", padx=10)
+
+        self.progress_label = ctk.CTkLabel(
+            self.toolbar,
+            text="",
+            font=(self.font_family, 12)
+        )
+
+        self.progress_label.pack(side="right", padx=10)
 
         self.left = LeftSidebar(self, plist_fromFile=self.playlists, songs=self.songs)
         self.left.grid(row=1, column=0, sticky="nsew")
@@ -487,54 +535,223 @@ class App(ctk.CTk):
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.bind("<Configure>", self.on_resize)
 
+        self.selected_song_id = None
+        self.current_song_id = None
+
+        self.is_playing = False
+        self.player = None
+
+    # helpers
+
+    def register_song_tree(self, tree: ttk.Treeview):
+        """Register a song table with the global event handlers."""
+
+        tree.bind(
+            "<<TreeviewSelect>>",
+            self._on_song_selected,
+            add="+"
+        )
+
+        tree.bind(
+            "<Double-1>",
+            self._on_song_double_click,
+            add="+"
+        )
+
+
+    def _on_song_selected(self, event):
+        """Handle single-click song selection."""
+
+        tree = event.widget
+        selection = tree.selection()
+
+        if not selection:
+            return
+
+        song_id = str(selection[0])
+
+        if song_id not in self.songs:
+            return
+
+        self.selected_song_id = song_id
+
+        song = self.songs[song_id]
+
+        lg.info(
+            f"Selected: {song['name']} - {song['artist']}"
+        )
+
+
+    def _on_song_double_click(self, event):
+        """Handle double-click playback."""
+
+        tree = event.widget
+
+        # Find which row was double-clicked.
+        song_id = tree.identify_row(event.y)
+
+        if not song_id:
+            return
+
+        song_id = str(song_id)
+
+        if song_id not in self.songs:
+            return
+
+        tree.selection_set(song_id)
+        tree.focus(song_id)
+
+        self.selected_song_id = song_id
+
+        # Start/restart playback.
+        self.play_song(song_id)
+
     def _get_screen_dim(self):
         return self.winfo_screenwidth(), self.winfo_screenheight()
 
     def _check_newUser(self) -> bool:
         return not io.Read().read()["songs"]
 
+    # playback
+
+    def play_song(self, song_id: str):
+        if song_id not in self.songs:
+            lg.warning(f"Song ID {song_id} not found in library")
+            return
+
+        song = self.songs[song_id]
+        name = song["name"]
+        artist = song["artist"]
+
+        lg.info(f"Playing: {name} - {artist}")
+
+        try:
+            self.player = sound.Play(song_id)
+            self.current_song_id = song_id
+            self.is_playing = True
+
+            self.music_control.play_button.configure(
+                image=self.music_control.pause_icon
+            )
+
+        except Exception as e:
+            lg.error(f"Failed to play {name} - {artist}: {e}")
+            self.import_progress.configure(
+                text=f"Failed to play {name} - {artist}: {e}"
+            )
+
+
+    def pause_song(self):
+        if not self.is_playing or self.player is None:
+            return
+
+        self.player.pause()
+        self.is_playing = False
+
+        self.music_control.play_button.configure(
+            image=self.music_control.play_icon
+        )
+
+
+    def resume_song(self):
+        if self.player is None or self.current_song_id is None:
+            return
+
+        self.player.unpause()
+        self.is_playing = True
+
+        self.music_control.play_button.configure(
+            image=self.music_control.pause_icon
+        )
+
     # downloads
 
-    def start_downloads(self, searches: list[str], on_finished=None):
-        if not hasattr(self, "progress_label"):
-            self.progress_label = ctk.CTkLabel(self.toolbar, text="")
-            self.progress_label.pack(side="right", padx=10)
-
+    def start_downloads(self, songs: list[dict], on_finished=None):
         updates = queue.Queue()
-        self.progress_label.configure(text=f"Downloading 0/{len(searches)}")
-        threading.Thread(target=self._download_all, args=(searches, updates), daemon=True).start()
-        self._poll_downloads(updates, time.perf_counter(), on_finished)
 
-    def _download_all(self, searches: list[str], updates: queue.Queue):
-        # background threads: no widget calls in here
-        jobs = queue.Queue()
-        results = queue.Queue()
+        self.progress_label.configure(
+            text=f"Downloading 0/{len(songs)}"
+        )
 
-        for search in searches:
-            jobs.put(search)
+        threading.Thread(
+            target=self._download_all,
+            args=(songs, updates),
+            daemon=True
+        ).start()
 
-        def worker():
-            while True:
+        self._poll_downloads(
+            updates,
+            time.perf_counter(),
+            on_finished
+        )
+
+
+    def _download_all(self, songs: list[dict], updates: queue.Queue):
+        """Download multiple songs concurrently."""
+
+        total = len(songs)
+        skipped = 0
+        failed = 0
+
+        def download_one(song):
+            search = f'{song["title"]} {song["artist"]}'
+            song_id = str(song["song_id"])
+
+            start = time.perf_counter()
+
+            result = sound.download(
+                search,
+                song_id=song_id
+            )
+
+            elapsed = time.perf_counter() - start
+
+            lg.info(
+                f'Downloaded {song["title"]} - {song["artist"]} '
+                f'in {elapsed:.2f}s'
+            )
+
+            return result
+
+        if total == 0:
+            updates.put((0, 0, 0, 0))
+            return
+
+        workers = min(self.MAX_WORKERS, total)
+
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+
+            # Submit all downloads immediately.
+            futures = {
+                executor.submit(download_one, song): song
+                for song in songs
+            }
+
+            # Process each result as soon as it finishes.
+            for done, future in enumerate(as_completed(futures), start=1):
+                song = futures[future]
+
                 try:
-                    search = jobs.get_nowait()
-                except queue.Empty:
-                    return
+                    result = future.result()
 
-                try:
-                    results.put("ok" if sound.download(search) else "skipped")
+                    if not result:
+                        skipped += 1
+
                 except Exception as e:
-                    lg.error(f"Couldn't download {search!r}: {e}")
-                    results.put("failed")
+                    failed += 1
 
-        for _ in range(min(self.MAX_WORKERS, len(searches))):
-            threading.Thread(target=worker, daemon=True).start()
+                    lg.error(
+                        f"Couldn't download "
+                        f'{song["title"]} - {song["artist"]}: {e}'
+                    )
 
-        skipped = failed = 0
-        for done in range(1, len(searches) + 1):
-            result = results.get()
-            skipped += result == "skipped"
-            failed += result == "failed"
-            updates.put((done, len(searches), skipped, failed))
+                # Update GUI progress.
+                updates.put((
+                    done,
+                    total,
+                    skipped,
+                    failed
+                ))
 
     @staticmethod
     def _format_time(seconds: float) -> str:
@@ -630,6 +847,112 @@ class App(ctk.CTk):
             self.grid_columnconfigure(2, minsize=0)
 
 
+class MusicControl(ctk.CTkFrame):
+    def __init__(self, master, *args, **kwargs):
+        super().__init__(master, *args, **kwargs)
+
+        self.is_playing = False
+        self.theme_text_colour = 'purple'
+
+        self.app = self.winfo_toplevel()
+
+        self.play_icon = self._load_icon("play", 24, self.theme_text_colour)
+        self.pause_icon = self._load_icon("pause", 24, self.theme_text_colour)
+
+        self.volume_slider = ctk.CTkSlider(
+            self.app.toolbar,
+            from_=0,
+            to=1,
+            width=120,
+            command=self.set_volume
+        )
+
+        self.volume_slider.set(0.5)
+        self.volume_slider.pack(side="right", padx=20)
+
+        self.volume_icon = self._load_icon("volume-2", 24, self.theme_text_colour)
+        self.mute_icon = self._load_icon("volume-x", 24, self.theme_text_colour)
+
+        self._init_buttons()
+
+
+    def set_volume(self, value):
+        pygame.mixer.music.set_volume(float(value))
+
+        icon = self.mute_icon if float(value) == 0 else self.volume_icon
+        self.volume_label.configure(image=icon)
+
+
+    @staticmethod
+    def _load_icon(name: str, size: int, color: str):
+        """Load and render an SVG icon as a CTkImage."""
+
+        icon_path = (
+            Path(__file__).resolve().parent.parent
+            / "assets"
+            / "icons"
+            / f"{name}.svg"
+        )
+
+        if not icon_path.exists():
+            raise FileNotFoundError(f"Icon not found: {icon_path}")
+
+        svg = icon_path.read_text(encoding="utf-8")
+
+        # Replace Lucide's default colour with the requested colour.
+        svg = svg.replace("currentColor", color)
+
+        png_data = cairosvg.svg2png(
+            bytestring=svg.encode("utf-8"),
+            output_width=size,
+            output_height=size
+        )
+
+        image = Image.open(io_P.BytesIO(png_data))
+
+        return ctk.CTkImage(
+            light_image=image,
+            dark_image=image,
+            size=(size, size)
+        )
+
+    def _init_buttons(self):
+        """Create and arrange playback buttons."""
+
+        self.play_button = ctk.CTkButton(
+            self,
+            image=self.play_icon,
+            text="",
+            width=40,
+            height=40,
+            fg_color="transparent",
+            hover_color=("gray85", "gray20"),
+            command=self._toggle_playback
+        )
+
+        self.play_button.pack(side="left", padx=5)
+
+        self.volume_label = ctk.CTkLabel(
+            self.app.toolbar,
+            image=self.volume_icon,
+            text=""
+        )
+
+        self.volume_label.pack(side="right", padx=3)
+
+    def _toggle_playback(self):
+        if self.app.is_playing:
+            self.app.pause_song()
+
+        else:
+            song_id = self.app.selected_song_id
+
+            if song_id is None:
+                return
+
+            self.app.resume_song()
+
+
 class AutoHideScrollableFrame(ctk.CTkScrollableFrame):
     def __init__(self, master, delay: int = 3000, **kwargs):
         super().__init__(master, **kwargs)
@@ -686,6 +1009,34 @@ class AutoHideScrollableFrame(ctk.CTkScrollableFrame):
         self._bindings.clear()
 
         super().destroy()
+
+
+class Playlist(ctk.CTkFrame):
+    def __init__(self, master, songs, **kwargs):
+        super().__init__(master, **kwargs)
+
+        self.app = self.winfo_toplevel()
+
+        self.tree = ttk.Treeview(
+            self,
+            columns=("song", "artist"),
+            show="headings"
+        )
+
+        self.tree.heading("song", text="Song")
+        self.tree.heading("artist", text="Artist")
+
+        self.tree.pack(fill="both", expand=True)
+
+        for song_id, song in songs.items():
+            self.tree.insert(
+                "",
+                "end",
+                iid=str(song_id),
+                values=(song["name"], song["artist"])
+            )
+
+        self.app.register_song_tree(self.tree)
 
 
 class Library(ctk.CTkFrame):
@@ -809,14 +1160,11 @@ class Library(ctk.CTkFrame):
         scrollbar.grid(row=0, column=1, sticky="ns")
 
         # Populate table
-        for index, song in enumerate(songs.values()):
-            duration = song.get("duration_seconds")
-
-            if duration is None and song.get("duration_ms") is not None:
-                duration = song["duration_ms"] // 1000
+        for index, (song_id, song) in enumerate(songs.items()):
+            duration = song.get("duration_ms")
 
             if duration is not None:
-                minutes, seconds = divmod(int(duration), 60)
+                minutes, seconds = divmod(int(duration) // 1000, 60)
                 time_text = f"{minutes:02d}:{seconds:02d}"
             else:
                 time_text = "—"
@@ -835,10 +1183,13 @@ class Library(ctk.CTkFrame):
             self.tree.insert(
                 "",
                 "end",
+                iid=str(song_id),
                 values=values,
                 tags=(tag,)
             )
 
+        self.app = self.winfo_toplevel()
+        self.app.register_song_tree(self.tree)
 
 class CollapsibleSection(ctk.CTkFrame):
     def __init__(self, master, title: str, on_add=None):

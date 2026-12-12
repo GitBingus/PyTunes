@@ -1,16 +1,30 @@
 from . import *
 
-AUDIO_TYPES = {".mp3", ".m4a", ".webm", ".opus", ".ogg"}
+pygame.mixer.init()
 
-import requests
-import time
-from difflib import SequenceMatcher
+AUDIO_TYPES = {
+    ".mp3",
+    ".wav",
+    ".flac",
+    ".m4a",
+    ".ogg",
+    ".opus",
+    ".aac",
+    ".wma",
+    ".webm",
+}
 
 
-import requests
-import time
-from email.utils import parsedate_to_datetime
-from difflib import SequenceMatcher
+def find_audio(song_id: int, folder: str = "downloads") -> Path | None:
+    folder_path = Path(folder)
+
+    for file in folder_path.glob(f"{song_id}.*"):
+        if file.is_file() and file.suffix.lower() in AUDIO_TYPES:
+            print(file)
+
+            return file
+
+    return None
 
 
 class GetAudioMetadata:
@@ -197,31 +211,59 @@ class GetAudioMetadata:
             json.dump(self.cache, c, indent=4)
 
 
-def download(search: str, folder: str = "downloads") -> bool:
-    """Download a song. Returns False if it was already there."""
+def download(
+    search: str,
+    folder: str = "downloads",
+    song_id: str | None = None
+) -> bool:
+    """Download a song using its ID as the filename."""
+
     folder_path = Path(folder)
     folder_path.mkdir(parents=True, exist_ok=True)
 
-    # name the file after the search, so we can find it next time
-    name = yt_dlp.utils.sanitize_filename(search)
+    # Use song ID as filename, falling back to search if unavailable.
+    filename = yt_dlp.utils.sanitize_filename(
+        str(song_id) if song_id is not None else search
+    )
 
     def exists() -> bool:
-        return any(f.stem == name and f.suffix in AUDIO_TYPES for f in folder_path.iterdir())
+        return any(
+            f.stem == filename and f.suffix.lower() in AUDIO_TYPES
+            for f in folder_path.iterdir()
+        )
 
     if exists():
         return False
 
+
     opts = {
-        "outtmpl": str(folder_path / f"{name.replace('%', '%%')}.%(ext)s"),
+        "outtmpl": str(folder_path / f"{filename}.%(ext)s"),
         "format": "bestaudio/best",
         "noplaylist": True,
+
+        "quiet": True,
+        "no_warnings": True,
+
+        "socket_timeout": 20,
+        "retries": 5,
+        "extractor_retries": 3,
+        "fragment_retries": 5,
+        "file_access_retries": 3,
+        "verbose": True,
+        "throttledratelimit": 100 * 1024,
+
+        "postprocessors": [{
+            "key": "FFmpegExtractAudio",
+            "preferredcodec": "mp3",
+            "preferredquality": "320",
+        }],
     }
 
     with yt_dlp.YoutubeDL(opts) as ydl:
         ydl.download([f"ytsearch1:{search}"])
 
     if not exists():
-        raise RuntimeError("no file was downloaded")
+        raise RuntimeError("No file was downloaded")
 
     return True
 
@@ -385,6 +427,37 @@ class readAppleMusic:
 
         self.songs = unique_songs
         return self.songs
+
+
+class Play:
+    def __init__(self, song_ID: int):
+        self.song_ID = song_ID
+        self._play()
+
+    def _play(self):
+        try:
+            audio_file = find_audio(self.song_ID)
+
+            if audio_file is None:
+                raise FileNotFoundError(
+                    f"Audio file for {self.song_ID} not found"
+                )
+
+            pygame.mixer.music.load(str(audio_file))
+            pygame.mixer.music.play()
+
+        except Exception as e:
+            lg.error(f"Error playing {self.song_ID}: {e}")
+
+
+    def stop(self):
+        pygame.mixer.music.stop()
+
+    def pause(self):
+        pygame.mixer.music.pause()
+
+    def unpause(self):
+        pygame.mixer.music.unpause()
 
 
 if __name__ == '__main__': 
