@@ -16,7 +16,8 @@ SCROLLBAR_WIDTH = 10
 
 TEXT_COLOUR = "#FFFFFF"  # default, updated in App.__init__() based on theme
 
-
+LEFT_SIDEBAR_WIDTH = 150
+RIGHT_SIDEBAR_BASE_WIDTH = 180
 
 class CTkMenu(ctk.CTkFrame):
     MAX_HEIGHT = 200
@@ -594,7 +595,7 @@ class App(ctk.CTk):
     playlists: dict[str, dict]
     songs: dict[str, dict]
 
-    SIDEBAR_WIDTH = 220
+    LEFT_SIDEBAR_WIDTH = LEFT_SIDEBAR_WIDTH
     MIN_CENTRE_WIDTH = 350
     TARGET_FPS = 60
     FRAME_TIME = 1.0 / TARGET_FPS
@@ -629,9 +630,9 @@ class App(ctk.CTk):
         self.right_visible = True
 
         # sidebars keep their width, the centre expands
-        self.grid_columnconfigure(0, weight=0, minsize=self.SIDEBAR_WIDTH)
+        self.grid_columnconfigure(0, weight=0, minsize=LEFT_SIDEBAR_WIDTH)
         self.grid_columnconfigure(1, weight=1, minsize=self.MIN_CENTRE_WIDTH)
-        self.grid_columnconfigure(2, weight=0, minsize=self.SIDEBAR_WIDTH)
+        self.grid_columnconfigure(2, weight=0, minsize=self.get_right_sidebar_width())
         self.grid_rowconfigure(0, weight=0)
         self.grid_rowconfigure(1, weight=1)
 
@@ -652,12 +653,15 @@ class App(ctk.CTk):
 
         self.toolbar.grid_propagate(False)
 
-        self.music_control = MusicControl(self.toolbar)
+        self.music_control = MusicControl(
+            self.toolbar,
+            height=60
+        )
+
         self.music_control.pack(
             side="left",
             padx=25,
-            fill="y",
-            pady=20
+            pady=10
         )
 
         self.import_progress = ctk.CTkLabel(
@@ -676,13 +680,13 @@ class App(ctk.CTk):
 
         self.progress_label.pack(side="right", padx=10)
 
-        self.left = LeftSidebar(self, plist_fromFile=self.playlists, songs=self.songs)
+        self.left = LeftSidebar(self, plist_fromFile=self.playlists, songs=self.songs, width=LEFT_SIDEBAR_WIDTH)
         self.left.grid(row=1, column=0, sticky="nsew")
 
         self.main = MainPanel(self)
         self.main.grid(row=1, column=1, sticky="nsew", padx=5, pady=5)
 
-        self.right = RightSidebar(self)
+        self.right = RightSidebar(self, width=self.get_right_sidebar_width())
         self.right.grid(row=1, column=2, sticky="nsew")
 
         self.fps_label = ctk.CTkLabel(self, text="FPS: 0")
@@ -692,9 +696,22 @@ class App(ctk.CTk):
         self.last_frame = time.perf_counter()
         self.after(0, self.heartbeat)
         self.protocol("WM_DELETE_WINDOW", self.on_close)
-        self.bind("<Configure>", self.on_resize)
+        self.bind("<Configure>", self.on_resize, add="+")
 
     # helpers
+
+
+    def get_right_sidebar_width(self):
+        width = self.winfo_width()
+
+        if width < 400:
+            return 0
+
+        if width < 800:
+            return 140
+
+        return int(width * 0.25)
+    
 
     def register_song_tree(self, tree: ttk.Treeview):
         """Register a song table with the global event handlers."""
@@ -973,11 +990,21 @@ class App(ctk.CTk):
         if event.widget is not self:
             return
 
-        if event.width < 900:
+        width = event.width
+
+        if width < 900 or not self.right_visible:
             self.right.grid_remove()
             self.grid_columnconfigure(2, minsize=0)
-        elif self.right_visible:
-            self.grid_columnconfigure(2, minsize=self.SIDEBAR_WIDTH)
+
+        else:
+            right_width = self.get_right_sidebar_width()
+
+            self.grid_columnconfigure(
+                2,
+                minsize=right_width
+            )
+
+            self.right.configure(width=right_width)
             self.right.grid()
 
     def on_close(self):
@@ -1013,7 +1040,7 @@ class App(ctk.CTk):
         self.left_visible = not self.left_visible
 
         if self.left_visible:
-            self.grid_columnconfigure(0, minsize=self.SIDEBAR_WIDTH)
+            self.grid_columnconfigure(0, minsize=LEFT_SIDEBAR_WIDTH if self.left_visible else 0)
             self.left.grid()
         else:
             self.left.grid_remove()
@@ -1022,8 +1049,11 @@ class App(ctk.CTk):
     def toggle_right(self):
         self.right_visible = not self.right_visible
 
-        if self.right_visible:
-            self.grid_columnconfigure(2, minsize=self.SIDEBAR_WIDTH)
+        if self.right_visible and self.winfo_width() >= 900:
+            self.grid_columnconfigure(
+                2,
+                minsize=self.get_right_sidebar_width()
+            )
             self.right.grid()
         else:
             self.right.grid_remove()
@@ -1065,8 +1095,12 @@ class MusicControl(ctk.CTkFrame):
 
         self.song_ID = None
 
+        self.song_name_label, self.artist_label = self._init_song_info(
+            self,
+            prefix="toolbar"
+        )
+
         self._init_buttons()
-        self._init_song_info()
 
 
     def set_volume(self, value):
@@ -1111,48 +1145,9 @@ class MusicControl(ctk.CTkFrame):
 
     def _init_buttons(self):
         """
-        Create and arrange playback buttons
+        Create and arrange volume buttons
         Place in horizontal order
         """
-
-        self.rewind_button = ctk.CTkButton(
-            self,
-            image=self.rewind_icon,
-            text="",
-            width=30,
-            height=30,
-            fg_color="transparent",
-            hover_color=("gray85", "gray20"),
-            command=self._rewind
-        )
-
-        self.rewind_button.pack(side="left", padx=(5, 10))
-
-        self.play_button = ctk.CTkButton(
-            self,
-            image=self.play_icon,
-            text="",
-            width=40,
-            height=40,
-            fg_color="transparent",
-            hover_color=("gray85", "gray20"),
-            command=self._toggle_playback
-        )
-
-        self.play_button.pack(side="left", padx=5)
-
-        self.next_button = ctk.CTkButton(
-            self,
-            image=self.next_icon,
-            text="",
-            width=30,
-            height=30,
-            fg_color="transparent",
-            hover_color=("gray85", "gray20"),
-            command=self._forward
-        )
-
-        self.next_button.pack(side="left", padx=(10, 5))
 
         self.volume_label = ctk.CTkLabel(
             self.app.toolbar,
@@ -1160,70 +1155,187 @@ class MusicControl(ctk.CTkFrame):
             text=""
         )
 
-        self.volume_label.pack(side="right", padx=3)
+        self.volume_label.pack(side="right", padx=3, pady=5)
 
 
-    def _init_song_info(self):
-        self.song_info_frame = ctk.CTkFrame(
-            self.app.toolbar,
+    def create_buttons(self, parent):
+        self.controls_parent = parent
+
+        self.button_group = ctk.CTkFrame(
+            parent,
             fg_color="transparent"
         )
-        self.song_info_frame.place(
-            relx=0.5,
-            rely=0.5,
-            anchor="center"
-        )
+        self.button_group.pack(anchor="center")
 
-        # Horizontal container for artwork and text
-        self.song_details_frame = ctk.CTkFrame(
-            self.song_info_frame,
-            fg_color="transparent"
-        )
-        self.song_details_frame.pack()
-
-        self.album_art = ctk.CTkLabel(
-            self.song_details_frame,
+        self.rewind_button = ctk.CTkButton(
+            self.button_group,
+            image=self.rewind_icon,
             text="",
-            image=None
+            corner_radius=20,
+            fg_color=("gray85", "gray20"),
+            hover_color=("gray75", "gray30"),
+            text_color=("gray10", "white"),
+            command=self._rewind
         )
-        self.album_art.pack(side="left", padx=(0, 12))
+        self.rewind_button.grid(row=0, column=0, padx=4, pady=5)
 
-        # Container for song title and artist
-        self.song_text_frame = ctk.CTkFrame(
-            self.song_details_frame,
+        self.play_button = ctk.CTkButton(
+            self.button_group,
+            image=self.play_icon,
+            text="",
+            corner_radius=25,
+            fg_color=("gray85", "gray20"),
+            hover_color=("gray75", "gray30"),
+            text_color=("gray10", "white"),
+            command=self._toggle_playback
+        )
+        self.play_button.grid(row=0, column=1, padx=4, pady=5)
+
+        self.next_button = ctk.CTkButton(
+            self.button_group,
+            image=self.next_icon,
+            text="",
+            corner_radius=20,
+            fg_color=("gray85", "gray20"),
+            hover_color=("gray75", "gray30"),
+            text_color=("gray10", "white"),
+            command=self._forward
+        )
+        self.next_button.grid(row=0, column=2, padx=4, pady=5)
+
+        self.app.after_idle(self.resize_controls)
+
+
+    def resize_controls(self):
+        if not hasattr(self, "controls_parent"):
+            return
+
+        width = self.app.winfo_width()
+
+        # Scale with window width, capped at 44px.
+        button_size = max(28, min(44, int(width * 0.035)))
+        play_size = button_size + 8
+
+        sizes = (button_size, play_size)
+
+        if getattr(self, "_last_control_sizes", None) == sizes:
+            return
+
+        self._last_control_sizes = sizes
+
+        # Scale the icons with the buttons.
+        small_icon_size = int(button_size * 0.55)
+        play_icon_size = int(play_size * 0.55)
+
+        self.rewind_icon = self._load_icon(
+            "skip-back", small_icon_size, self.theme_text_colour
+        )
+
+        self.next_icon = self._load_icon(
+            "skip-forward", small_icon_size, self.theme_text_colour
+        )
+
+        self.play_icon = self._load_icon(
+            "play", play_icon_size, self.theme_text_colour
+        )
+
+        self.pause_icon = self._load_icon(
+            "pause", play_icon_size, self.theme_text_colour
+        )
+
+        self.rewind_button.configure(
+            width=button_size,
+            height=button_size,
+            corner_radius=button_size // 2,
+            image=self.rewind_icon
+        )
+
+        self.play_button.configure(
+            width=play_size,
+            height=play_size,
+            corner_radius=play_size // 2,
+            image=self.pause_icon if self.app.is_playing else self.play_icon
+        )
+
+        self.next_button.configure(
+            width=button_size,
+            height=button_size,
+            corner_radius=button_size // 2,
+            image=self.next_icon
+        )
+
+    def _init_song_info(self, parent, prefix=""):
+        song_info_frame = ctk.CTkFrame(
+            parent,
             fg_color="transparent"
         )
-        self.song_text_frame.pack(side="left")
 
-        self.song_name_label = ctk.CTkLabel(
-            self.song_text_frame,
+        if prefix == "toolbar":
+            song_info_frame.place(
+                relx=0.5,
+                rely=0.5,
+                anchor="center"
+            )
+        else:
+            song_info_frame.pack(
+                fill="x",
+                padx=10,
+                pady=(5, 10)
+            )
+
+        song_text_frame = ctk.CTkFrame(
+            song_info_frame,
+            fg_color="transparent"
+        )
+        song_text_frame.pack()
+
+        name_label = ctk.CTkLabel(
+            song_text_frame,
             text="Nothing Playing",
             font=(self.app.font_family, 20, "bold"),
-            anchor="w"
+            anchor="center",
+            justify="center"
         )
-        self.song_name_label.pack(anchor="w")
+        name_label.pack(anchor="center")
 
-        self.artist_label = ctk.CTkLabel(
-            self.song_text_frame,
+        artist_label = ctk.CTkLabel(
+            song_text_frame,
             text="",
             font=(self.app.font_family, 14),
-            anchor="w"
+            anchor="center",
+            justify="center"
         )
-        self.artist_label.pack(anchor="w")
+        artist_label.pack(anchor="center")
+
+        return name_label, artist_label
 
 
     def update_song_info(self, song_id: str):
         self.song_ID = song_id
         song = self.app.songs[song_id]
 
+        aai_W = self.winfo_width()
+        aai_H = self.winfo_height()
+
+        print(aai_H, aai_W)
+
         self.album_art_image = self._load_album_art(
             song["coverImg"],
-            (75, 75)
+            (_:=int(self.app.get_right_sidebar_width()*0.9), _)
         )
 
-        self.album_art.configure(image=self.album_art_image)
+        self.app.right.album_art.configure(
+            image=self.album_art_image
+        )
+        artist_text = f"{song['artist']} | {song['album']}"
+
+        # Toolbar
         self.song_name_label.configure(text=song["name"])
-        self.artist_label.configure(text=f"{song['artist']} | {song['album']}")                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                
+        self.artist_label.configure(text=artist_text)
+
+        # Right sidebar
+        self.app.right.song_name_label.configure(text=song["name"])
+        self.app.right.artist_label.configure(text=artist_text)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                
 
 
     def _load_album_art(self, url: str, size: tuple[int, int]):
@@ -1231,6 +1343,8 @@ class MusicControl(ctk.CTkFrame):
         response.raise_for_status()
 
         image = Image.open(io_P.BytesIO(response.content))
+        self.app.right.album_art_image_original = image.copy()
+
         image = image.resize(size, Image.Resampling.LANCZOS)
 
         return ctk.CTkImage(
@@ -1432,6 +1546,11 @@ class Library(ctk.CTkFrame):
             "plays": 80
         }
 
+        self.all_columns = ("song", "artist", "album", "time", "rating", "plays")
+        self.visible_columns = self.all_columns
+
+        self.tree.bind("<Configure>", self._on_resize, add="+")
+
         self.song_menu = CTkMenu(self.winfo_toplevel())
 
         self.song_menu.add_command(
@@ -1448,7 +1567,8 @@ class Library(ctk.CTkFrame):
                 column,
                 width=widths[column],
                 minwidth=60,
-                anchor="w"
+                anchor="w",
+                stretch=False
             )
 
         # Alternating row colours
@@ -1484,9 +1604,9 @@ class Library(ctk.CTkFrame):
                 time_text = "-"
 
             values = (
-                song.get("name", "Unknown"),
-                song.get("artist", "Unknown"),
-                song.get("album") or "-",
+                self.truncate_text(song.get("name", "Unknown")),
+                self.truncate_text(song.get("artist", "Unknown")),
+                self.truncate_text(song.get("album") or "-"),
                 time_text,
                 song.get("rating") if song.get("rating") is not None else "—",
                 song.get("plays", 0)
@@ -1504,6 +1624,72 @@ class Library(ctk.CTkFrame):
 
         self.app = self.winfo_toplevel()
         self.app.register_song_tree(self.tree)
+
+        self.after_idle(self.autofit_columns)
+
+
+    def _on_resize(self, event):
+        width = event.width
+
+        if width < 850:
+            columns = ("song", "artist", "album", "time")
+        elif width < 950:
+            columns = ("song", "artist", "album", "time", "rating")
+        else:
+            columns = self.all_columns
+
+        if columns != self.visible_columns:
+            self.visible_columns = columns
+            self.tree.configure(displaycolumns=columns)
+
+        # Prevent unused space after the final visible column.
+        for column in self.all_columns:
+            self.tree.column(
+                column,
+                stretch=(column == columns[-1])
+            )
+
+
+    @staticmethod
+    def truncate_text(value: str, limit: int = 30) -> str:
+        if len(value) > limit:
+            return value[:limit - 3] + "..."
+        return value
+
+
+    def autofit_columns(self):
+        font = tkfont.Font(
+            family=self.app.font_family,
+            size=12
+        )
+        heading_font = tkfont.Font(
+            family=self.app.font_family,
+            size=12,
+            weight="bold"
+        )
+
+        for column in self.all_columns:
+            # Measure the heading.
+            max_width = heading_font.measure(
+                self.tree.heading(column, "text")
+            )
+
+            # Measure every cell in the column.
+            for item in self.tree.get_children():
+                value = str(
+                    self.tree.set(item, column)
+                )
+
+                max_width = max(
+                    max_width,
+                    font.measure(value)
+                )
+
+            # Add padding.
+            self.tree.column(
+                column,
+                width=max_width + 30
+            )
 
 
     def _song_context_menu(self, event):
@@ -1657,16 +1843,116 @@ class MainPanel(ctk.CTkFrame):
         )
 
 
-class RightSidebar(AutoHideScrollableFrame):
-    """Right sidebar for properties and settings"""
+class RightSidebar(ctk.CTkFrame):
+    """Right sidebar for current song details and album art"""
+
     def __init__(self, master, **kwargs):
         super().__init__(master, corner_radius=0, **kwargs)
-        self._scrollbar.configure(width=SCROLLBAR_WIDTH)
-        self.grid_columnconfigure(0, weight=1)
 
+        self.pack_propagate(False)
+
+        self.app = self.winfo_toplevel()
+        self.bind("<Configure>", self._on_sidebar_resize, add="+")
+
+        # Album cover
+        self.album_art = ctk.CTkLabel(
+            self,
+            text="",
+            image=None
+        )
+        self.album_art.pack(
+            padx=15,
+            pady=(15, 5)
+        )
+
+        # Song title and artist
+        self.song_name_label, self.artist_label = (
+            self.app.music_control._init_song_info(self)
+        )
+
+        # Flexible space between song information and controls
+        self.bottom_spacer = ctk.CTkFrame(
+            self,
+            fg_color="transparent",
+            width=1, height=1
+        )
+        self.bottom_spacer.pack(
+            fill="both",
+            expand=True
+        )
+
+        # Progress bar placeholder
+        self.progress_frame = ctk.CTkFrame(
+            self,
+            fg_color="transparent",
+            width=1, height=20
+        )
+        self.progress_frame.pack(
+            fill="x",
+            padx=15,
+            pady=(10, 5)
+        )
+
+        # Playback controls
+        self.controls_frame = ctk.CTkFrame(
+            self,
+            fg_color="transparent"
+        )
+        self.controls_frame.pack(
+            fill="x",
+            padx=10,
+            pady=(5, 10)
+        )
+
+        self.app.music_control.create_buttons(self.controls_frame)
 
     def update_frame(self, dt: float):
         pass
+
+
+    def _on_sidebar_resize(self, event):
+        if event.widget is not self._canvas:
+            return
+
+        self.resize_sidebar(event.width, event.height)
+
+
+    def resize_sidebar(self, width, height):
+        # Don't resize while the widget is being initialised.
+        if width <= 1 or height <= 1:
+            return
+
+        album_size = width - 30
+
+        # Keep the artwork within the available height.
+        max_album_height = int(height * 0.55)
+        album_size = min(album_size, max_album_height)
+
+        # Prevent it becoming excessively small or large.
+        album_size = max(80, album_size)
+
+        # Resize the existing album artwork.
+        if hasattr(self, "album_art_image_original"):
+            image = self.album_art_image_original.copy()
+            image = image.resize(
+                (album_size, album_size),
+                Image.Resampling.LANCZOS
+            )
+
+            self.album_art_image = ctk.CTkImage(
+                light_image=image,
+                dark_image=image,
+                size=(album_size, album_size)
+            )
+
+            self.album_art.configure(image=self.album_art_image)
+
+        # Keep the progress bar and controls full-width.
+        self.progress_frame.configure(width=width - 30)
+        self.controls_frame.configure(width=width - 20)
+
+        # Update the controls' button sizes.
+        self.app.music_control.resize_controls()
 
 
 def run():

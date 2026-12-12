@@ -21,6 +21,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from tkinter import ttk
 import tkinter as tk
+import tkinter.font as tkfont
 from typing import Any, Tuple
 from urllib.parse import urlparse
 
