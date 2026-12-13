@@ -543,7 +543,8 @@ class Setup:
                     "album": metadata["album"],
                     "coverImg": metadata["coverImg"],
                     "rating": None,
-                    "plays": 0,
+                    "totalplays": 0,
+                    "likedplays": 0,
                     "genre": metadata["genre"],
                     "duration_ms": metadata.get("duration_ms"),
                 }
@@ -732,10 +733,18 @@ class App(ctk.CTk):
         self.selected_song_id = None
         self.current_song_id = None
 
+        self.song_trees = []
+
         self.is_playing = False
         self.shuffle = False
         self.loop = -1          # -1: off, 0: loop whole, 1: loop song
         self.player = None
+
+        self.liked_play_after_id = None
+        self.liked_play_song_id = None
+        self.liked_play_elapsed = 0.0
+        self.liked_play_started_at = None
+        self.liked_play_counted = False
 
         if self.useScreenDimsForWH:
             w, h = self._get_screen_dim()
@@ -829,6 +838,70 @@ class App(ctk.CTk):
 
     # helpers
 
+    def start_liked_play_timer(self, song_id: str):
+        self.stop_liked_play_timer()
+
+        self.liked_play_song_id = song_id
+        self.liked_play_elapsed = 0.0
+        self.liked_play_counted = False
+
+        self.resume_liked_play_timer()
+
+
+    def resume_liked_play_timer(self):
+        if self.liked_play_counted:
+            return
+
+        if self.liked_play_song_id is None:
+            return
+
+        self.liked_play_started_at = time.monotonic()
+        self.liked_play_after_id = self.after(
+            250,
+            self._check_liked_play_timer
+        )
+
+
+    def _check_liked_play_timer(self):
+        if not self.is_playing:
+            self.pause_liked_play_timer()
+            return
+
+        elapsed = time.monotonic() - self.liked_play_started_at
+        self.liked_play_elapsed += elapsed
+        self.liked_play_started_at = time.monotonic()
+
+        if self.liked_play_elapsed >= 10:
+            self.increment_liked_plays(self.liked_play_song_id)
+            self.liked_play_counted = True
+            self.liked_play_after_id = None
+            return
+
+        self.liked_play_after_id = self.after(
+            250,
+            self._check_liked_play_timer
+        )
+
+
+    def pause_liked_play_timer(self):
+        if self.liked_play_started_at is not None:
+            self.liked_play_elapsed += (
+                time.monotonic() - self.liked_play_started_at
+            )
+            self.liked_play_started_at = None
+
+        if self.liked_play_after_id is not None:
+            self.after_cancel(self.liked_play_after_id)
+            self.liked_play_after_id = None
+
+
+    def stop_liked_play_timer(self):
+        self.pause_liked_play_timer()
+
+        self.liked_play_song_id = None
+        self.liked_play_elapsed = 0.0
+        self.liked_play_counted = False
+
 
     def get_right_sidebar_width(self):
         width = self.winfo_width()
@@ -844,6 +917,9 @@ class App(ctk.CTk):
 
     def register_song_tree(self, tree: ttk.Treeview):
         """Register a song table with the global event handlers."""
+
+        if tree not in self.song_trees:
+            self.song_trees.append(tree)
 
         tree.bind(
             "<<TreeviewSelect>>",
@@ -914,6 +990,91 @@ class App(ctk.CTk):
 
     # playback
 
+    def save_library(self):
+        data = io.Read().read()
+
+        for song in self.songs.values():
+            # Migrate old play counts if present.
+            old_plays = song.pop("plays", None)
+
+            song.setdefault(
+                "totalplays",
+                old_plays if old_plays is not None else 0
+            )
+
+            song.setdefault("likedplays", 0)
+
+        data["songs"] = self.songs
+        io.Write().write(data)
+
+    def set_song_rating(self, song_id: str, rating: int | None):
+        if song_id not in self.songs:
+            return
+
+        if rating is not None and rating not in range(1, 6):
+            return
+
+        self.songs[song_id]["rating"] = rating
+        self.save_library()
+
+        # Update the rating cell in any currently open song tables.
+        for tree in getattr(self, "song_trees", []):
+            if tree.winfo_exists() and "rating" in tree["columns"]:
+                if tree.exists(song_id):
+                    tree.set(
+                        song_id,
+                        "rating",
+                        rating if rating is not None else "—"
+                    )
+
+        lg.info(
+            f"Rated {self.songs[song_id]['name']}({song_id}): "
+            f"{rating}/5" if rating is not None
+            else f"Removed rating for {self.songs[song_id]['name']}"
+        )
+
+    def increment_song_plays(self, song_id: str):
+        if song_id not in self.songs:
+            return
+
+        song = self.songs[song_id]
+        song["totalplays"] = song.get("totalplays", 0) + 1
+
+        self.save_library()
+        self.update_song_trees(song_id)
+
+
+    def increment_liked_plays(self, song_id: str):
+        if song_id not in self.songs:
+            return
+
+        song = self.songs[song_id]
+        song["likedplays"] = song.get("likedplays", 0) + 1
+
+        self.save_library()
+        self.update_song_trees(song_id)
+
+
+    def update_song_trees(self, song_id: str):
+        for tree in self.song_trees:
+            if tree.exists(song_id):
+                song = self.songs.get(song_id)
+                if not song:
+                    continue
+
+                tree.item(
+                    song_id,
+                    values=(
+                        song.get("name", ""),
+                        song.get("artist", ""),
+                        song.get("album", ""),
+                        # Keep the rest of your existing column values here.
+                        song.get("rating"),
+                        f"{song.get('likedplays', 0)}({song.get('totalplays', 0)})"
+                    )
+                )
+
+
     def play_song(self, song_id: str):
         self.import_progress.configure(
             text=""
@@ -931,6 +1092,10 @@ class App(ctk.CTk):
 
         try:
             self.player = sound.Play(song_id, self.songs)
+            if self.player._started:
+                self.increment_song_plays(song_id)
+                self.start_liked_play_timer(song_id)
+
             self.current_song_id = song_id
             self.music_control.song_ID = song_id
 
@@ -955,6 +1120,8 @@ class App(ctk.CTk):
         self.player.pause()
         self.is_playing = False
 
+        self.pause_liked_play_timer()
+
         self.music_control.play_button.configure(
             image=self.music_control.play_icon
         )
@@ -966,6 +1133,8 @@ class App(ctk.CTk):
 
         self.player.unpause()
         self.is_playing = True
+
+        self.resume_liked_play_timer()
 
         self.music_control.play_button.configure(
             image=self.music_control.pause_icon
@@ -992,6 +1161,10 @@ class App(ctk.CTk):
             return  # rewind just restarted the same song
 
         self.current_song_id = song_id
+        if self.player._started:
+            self.increment_song_plays(song_id)
+            self.start_liked_play_timer(song_id)
+
         self.music_control.song_ID = song_id
         self.music_control.update_song_info(song_id)
 
@@ -1525,7 +1698,7 @@ class MusicControl(ctk.CTkFrame):
 
         # Right sidebar
         self.app.right.song_name_label.configure(text=song["name"])
-        self.app.right.artist_label.configure(text=artist_text)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                
+        self.app.right.artist_label.configure(text=artist_text) 
 
 
     def _load_album_art(self, url: str, size: tuple[int, int]):
@@ -1773,6 +1946,21 @@ class Library(ctk.CTkFrame):
             command=lambda: self.app.play_song(self.context_song_id)
         )
 
+        for rating in range(1, 6):
+            self.song_menu.add_command(
+                label=f"Rate {rating}/5",
+                command=lambda value=rating: self.app.set_song_rating(
+                    self.context_song_id, value
+                )
+            )
+
+        self.song_menu.add_command(
+            label="Remove rating",
+            command=lambda: self.app.set_song_rating(
+                self.context_song_id, None
+            )
+        )
+
         self.tree.bind("<Button-3>", self._song_context_menu)
 
         for column in columns:
@@ -1823,8 +2011,8 @@ class Library(ctk.CTkFrame):
                 self.truncate_text(song.get("artist", "Unknown")),
                 self.truncate_text(song.get("album") or "-"),
                 time_text,
-                song.get("rating") if song.get("rating") is not None else "—",
-                song.get("plays", 0)
+                self.format_rating(song.get("rating")) if song.get("rating") is not None else "-",
+                f"{song.get("likedplays", 0)}({song.get("totalplays", 0)})"
             )
 
             tag = "evenrow" if index % 2 == 0 else "oddrow"
@@ -1841,6 +2029,35 @@ class Library(ctk.CTkFrame):
         self.app.register_song_tree(self.tree)
 
         self.after_idle(self.autofit_columns)
+
+
+    def update_song(self, song_id: str):
+        if not self.tree.exists(song_id):
+            return
+
+        song = self.app.songs.get(song_id)
+        if not song:
+            return
+
+        self.tree.item(
+            song_id,
+            values=(
+                song.get("name", ""),
+                song.get("artist", ""),
+                song.get("album", ""),
+                self.format_duration(song.get("duration_ms", 0)),
+                self.format_rating(song.get("rating")),
+                f"{song.get('likedplays', 0)}({song.get('totalplays', 0)})"
+            )
+        )
+
+
+    @staticmethod
+    def format_rating(rating: int | None) -> str:
+        if rating is None:
+            return "☆☆☆☆☆"
+
+        return "★" * rating + "☆" * (5 - rating)
 
 
     def _on_resize(self, event):
@@ -2125,6 +2342,7 @@ class RightSidebar(ctk.CTkFrame):
         )
 
         self.app.music_control.create_buttons(self.controls_frame)
+
 
     def update_frame(self, dt: float):
         # 60 redraws a second is pointless for a clock, so throttle to ~10Hz.
