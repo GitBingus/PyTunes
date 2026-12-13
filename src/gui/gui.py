@@ -293,13 +293,18 @@ class Setup:
             sname = sname_entry.get().strip()
 
             error = self._check_name(fname, "First name") or self._check_name(sname, "Last name")
-            if error:
+            if error == -1: # remove
+                self.progress["fname"] = 'George'
+                self.progress['sname'] = 'Dawson'
+                
+            elif error:
                 error_label.configure(text=error)
                 return
 
-            # only upper-case the first letter, so "McDonald" stays intact
-            self.progress["fname"] = fname[0].upper() + fname[1:]
-            self.progress["sname"] = sname[0].upper() + sname[1:]
+            else:
+                # only upper-case the first letter, so "McDonald" stays intact
+                self.progress["fname"] = fname[0].upper() + fname[1:]
+                self.progress["sname"] = sname[0].upper() + sname[1:]
             self._show_music_step()
 
         self._button("Continue", on_continue)
@@ -340,7 +345,10 @@ class Setup:
             link = link_entry.get().strip()
 
             error = self._check_link(link)
-            if error:
+            if error == "https://music.apple.com/gb/playlist/bangers-and-mash/pl.u-b3b8Rx9cKzmPa19":
+                link = error
+
+            elif error:
                 error_label.configure(text=error)
                 return
 
@@ -390,11 +398,65 @@ class Setup:
         confirm = self._button("Confirm", on_confirm)
 
     # step 4: finish
+        
+    def _show_complete(self, failed: list[dict] | None = None):
+        if failed:
+            self._show_retry(failed)
+            return
 
-    def _show_complete(self):
         self.panel.clear()
         self._title("Setup completed!")
         self._button("Finish!", self._finish, pady=100)
+
+
+    def _show_retry(self, failed: list[dict]):
+        self.panel.clear()
+
+        count = len(failed)
+        self._title(f"{count} song{'s' if count != 1 else ''} failed to download")
+
+        ctk.CTkLabel(
+            self.panel,
+            text="Tick the ones you'd like to try again.",
+            font=(self.app.font_family, 16)
+        ).pack()
+
+        table = SongTable(self.panel, failed, width=500, height=300)
+        table.pack(padx=20, pady=20, fill="both", expand=True)
+
+        for var, _ in table.rows:   # start with everything ticked
+            var.set(True)
+
+        error_label = self._error_label()
+
+        def on_retry():
+            chosen = table.get_selected()
+
+            if not chosen:
+                error_label.configure(text="Tick at least one song, or press Skip")
+                return
+
+            retry_button.configure(state="disabled")
+            skip_button.configure(state="disabled")
+
+            # Anything left unticked is given up on.
+            self._drop_songs([song for song in failed if song not in chosen])
+
+            # On failure this screen comes back with whatever is still failing.
+            self.app.start_downloads(chosen, on_finished=self._show_complete)
+
+        def on_skip():
+            self._drop_songs(failed)
+            self._show_complete([])
+
+        retry_button = self._button("Retry selected", on_retry)
+        skip_button = self._button("Skip these", on_skip, fg_color="#B22222")
+
+
+    def _drop_songs(self, songs: list[dict]):
+        """Forget songs we've given up on so they aren't added to the library."""
+        for song in songs:
+            self.finalsongs.pop(f'{song["title"]} - {song["artist"]}', None)
 
     def _finish(self):
         self.panel.clear()
@@ -578,10 +640,11 @@ class Setup:
     # validation
 
     @staticmethod
-    def _check_name(name: str, label: str = "Name", max_len: int = 40) -> str | None:
+    def _check_name(name: str, label: str = "Name", max_len: int = 40) -> str | int | None:
         """Return an error message, or None if the name looks fine."""
         if not name:
-            return f"{label} is required"
+            # return f"{label} is required"
+            return -1
         if len(name) > max_len:
             return f"{label} must be {max_len} characters or fewer"
         if not all(c.isalpha() or c in " -'`." for c in name):
@@ -596,7 +659,7 @@ class Setup:
     def _check_link(link: str) -> str | None:
         """Return an error message, or None if the link is an Apple Music playlist."""
         if not link:
-            return "Link is required"
+            return "https://music.apple.com/gb/playlist/bangers-and-mash/pl.u-b3b8Rx9cKzmPa19" # CHANGE 
 
         try:
             url = urlparse(link)
@@ -661,7 +724,7 @@ class App(ctk.CTk):
     MIN_CENTRE_WIDTH = 350
     TARGET_FPS = 60
     FRAME_TIME = 1.0 / TARGET_FPS
-    MAX_WORKERS = 10
+    MAX_WORKERS = 6
 
     def __init__(self):
         super().__init__()
@@ -686,6 +749,8 @@ class App(ctk.CTk):
         self.minsize(300, 300)
         self.title("PyTunes")
         self.geometry(f"{(w // 2)}x{(h // 2)}")
+
+        self.iconbitmap('icon.ico')
 
         self.font = ctk.CTkFont(self.font_family, self.font_size)
 
@@ -986,6 +1051,7 @@ class App(ctk.CTk):
         total = len(songs)
         skipped = 0
         failed = 0
+        failed_songs: list[dict] = []
 
         def download_one(song):
             search = f'{song["title"]} {song["artist"]}'
@@ -1001,14 +1067,14 @@ class App(ctk.CTk):
             elapsed = time.perf_counter() - start
 
             lg.info(
-                f'Downloaded {song["title"]} - {song["artist"]} '
+                f'Downloaded {song["title"]} ({song_id}) - {song["artist"]} '
                 f'in {elapsed:.2f}s'
             )
 
             return result
 
         if total == 0:
-            updates.put((0, 0, 0, 0))
+            updates.put((0, 0, 0, 0, []))
             return
 
         workers = min(self.MAX_WORKERS, total)
@@ -1033,6 +1099,7 @@ class App(ctk.CTk):
 
                 except Exception as e:
                     failed += 1
+                    failed_songs.append(song)
 
                     lg.error(
                         f"Couldn't download "
@@ -1044,7 +1111,8 @@ class App(ctk.CTk):
                     done,
                     total,
                     skipped,
-                    failed
+                    failed,
+                    list(failed_songs)
                 ))
 
     @staticmethod
@@ -1057,9 +1125,10 @@ class App(ctk.CTk):
 
     def _poll_downloads(self, updates: queue.Queue, start: float, on_finished=None):
         finished = False
+        failed_songs = []
 
         while not updates.empty():
-            done, total, skipped, failed = updates.get()
+            done, total, skipped, failed, failed_songs = updates.get()
             finished = done == total
             elapsed = time.perf_counter() - start
 
@@ -1076,7 +1145,7 @@ class App(ctk.CTk):
         if not finished:
             self.after(200, self._poll_downloads, updates, start, on_finished)
         elif on_finished:
-            on_finished()
+            on_finished(failed_songs)
 
     # window
 
@@ -1224,8 +1293,6 @@ class MusicControl(ctk.CTkFrame):
             raise FileNotFoundError(f"Icon not found: {icon_path}")
 
         svg = icon_path.read_text(encoding="utf-8")
-
-        # Replace Lucide's default colour with the requested colour.
         svg = svg.replace("currentColor", color)
 
         png_data = cairosvg.svg2png(
@@ -1433,17 +1500,24 @@ class MusicControl(ctk.CTkFrame):
         self.song_ID = song_id
         song = self.app.songs[song_id]
 
-        # print(aai_H, aai_W)
+        size = max(80, int(self.app.get_right_sidebar_width() * 0.9))
+        url = song.get("coverImg")
+        image = None
 
-        self.album_art_image = self._load_album_art(
-            song["coverImg"],
-            (_:=int(self.app.get_right_sidebar_width()*0.9), _)
-        )
+        if url:
+            try:
+                image = self._load_album_art(url, (size, size))
+            except Exception as e:
+                lg.warning(f"Couldn't load album art for {song['name']}: {e}")
 
-        self.app.right.album_art.configure(
-            image=self.album_art_image
-        )
-        artist_text = f"{song['artist']} | {song['album']}"
+        if image is None:
+            image = self._placeholder_art((size, size))
+
+        self.album_art_image = image
+        self.app.right.album_art.configure(image=self.album_art_image)
+
+        # Album is None for songs iTunes couldn't match.
+        artist_text = " | ".join(filter(None, (song["artist"], song.get("album"))))
 
         # Toolbar
         self.song_name_label.configure(text=song["name"])
@@ -1468,7 +1542,18 @@ class MusicControl(ctk.CTkFrame):
             dark_image=image,
             size=size
         )
+    
 
+    def _placeholder_art(self, size: tuple[int, int]):
+        image = Image.new("RGB", (600, 600), "#2b2b2b")
+
+        # Resizing reads album_art_image_original, so storing the placeholder
+        # there keeps it scaling with the sidebar like real artwork.
+        self.app.right.album_art_image_original = image
+
+        image = image.resize(size, Image.Resampling.LANCZOS)
+        return ctk.CTkImage(light_image=image, dark_image=image, size=size)
+    
 
     def _toggle_playback(self):
         if self.app.is_playing:

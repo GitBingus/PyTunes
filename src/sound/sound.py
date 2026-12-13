@@ -14,6 +14,17 @@ AUDIO_TYPES = {
     ".webm",
 }
 
+BROWSERS = ("firefox", ) # chrome does not work on Windows
+COOKIE_FILE = Path("cookies.txt")
+
+def _cookie_attempts():
+    """Cookie options to try in order, ending with no cookies at all."""
+    if COOKIE_FILE.exists():
+        yield "cookies.txt", {"cookiefile": str(COOKIE_FILE)}
+    for browser in BROWSERS:
+        yield browser, {"cookiesfrombrowser": (browser,)}
+    yield "no cookies", {}
+
 
 def find_audio(song_id: int, folder: str = "downloads") -> Path | None:
     folder_path = Path(folder)
@@ -234,7 +245,7 @@ def download(
         return False
 
 
-    opts = {
+    base_opts = {
         "outtmpl": str(folder_path / f"{filename}.%(ext)s"),
         "format": "bestaudio/best",
         "noplaylist": True,
@@ -247,7 +258,6 @@ def download(
         "extractor_retries": 3,
         "fragment_retries": 5,
         "file_access_retries": 3,
-        "verbose": True,
         "throttledratelimit": 100 * 1024,
 
         "postprocessors": [{
@@ -257,9 +267,29 @@ def download(
         }],
     }
 
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        ydl.download([f"ytsearch1:{search}"])
+    last_error = None
 
+
+    for label, extra in _cookie_attempts():
+        if label == "cookies.txt":
+            lg.info(f"Using {label}")
+
+        else:
+            lg.warning(f"Using {label}")
+
+            
+        try:
+            with yt_dlp.YoutubeDL({**base_opts, **extra}) as ydl:
+                ydl.download([f"ytsearch1:{search}"])
+            break
+
+        except yt_dlp.utils.YoutubeDLError as e:
+            last_error = e
+            lg.warning(f"Download with {label} failed: {e}")
+
+    else:
+        raise last_error
+    
     if not exists():
         raise RuntimeError("No file was downloaded")
 
