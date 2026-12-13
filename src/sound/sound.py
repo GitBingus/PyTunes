@@ -14,6 +14,8 @@ AUDIO_TYPES = {
     ".webm",
 }
 
+MASTER_VOLUME = 1 / 3
+
 BROWSERS = ("firefox", ) # chrome does not work on Windows
 COOKIE_FILE = Path("cookies.txt")
 
@@ -457,15 +459,30 @@ class readAppleMusic:
         return self.songs
 
 
+def set_volume(value):
+    global MASTER_VOLUME
+
+    MASTER_VOLUME = float(value) / 3
+    pygame.mixer.music.set_volume(MASTER_VOLUME)
+
+
 class Play:
     def __init__(self, song_ID: int, songs):
         self.song_ID: int = song_ID
         self.songs = songs
 
+        self.volume = MASTER_VOLUME
+
         self._offset = 0.0      # where in the track playback (re)started, in seconds
         self._paused = False
 
         self._play()
+
+
+    def load(self, song_path):
+        pygame.mixer.music.load(song_path)
+        pygame.mixer.music.set_volume(self.volume)
+
 
     def _play(self):
         self._offset = 0.0
@@ -484,6 +501,7 @@ class Play:
             self.duration = self._read_duration(audio_file)
 
             pygame.mixer.music.load(str(audio_file))
+            pygame.mixer.music.set_volume(MASTER_VOLUME)
             pygame.mixer.music.play()
             self._started = True   # only once playback really began
 

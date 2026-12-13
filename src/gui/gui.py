@@ -52,6 +52,58 @@ def format_rating(rating: int | None) -> str:
     
     return "★" * rating + "☆" * (5 - rating)
 
+def apply_tree_style(app) -> dict:
+    """Style every ttk.Treeview for the current theme. Safe to call repeatedly."""
+    dark = app.theme.lower() == "dark"
+
+    colours = {
+        "background": "#242424" if dark else "#FFFFFF",
+        "foreground": "#F2F2F2" if dark else "#202020",
+        "alternate": "#2D2D2D" if dark else "#F0F0F0",
+        "heading": "#303030" if dark else "#D9D9D9",
+        "heading_hover": "#404040" if dark else "#C8C8C8",
+        "selected": "#1F6AA5",
+        "selected_text": "#FFFFFF"
+    }
+
+    style = ttk.Style(app)
+    style.theme_use("default")
+
+    style.configure(
+        "Treeview",
+        background=colours["background"],
+        foreground=colours["foreground"],
+        fieldbackground=colours["background"],
+        rowheight=34,
+        borderwidth=0,
+        font=(app.font_family, 12)
+    )
+    style.map(
+        "Treeview",
+        background=[("selected", colours["selected"])],
+        foreground=[("selected", colours["selected_text"])]
+    )
+    style.configure(
+        "Treeview.Heading",
+        background=colours["heading"],
+        foreground=colours["foreground"],
+        relief="flat",
+        borderwidth=0,
+        padding=(10, 9),
+        font=(app.font_family, 12, "bold")
+    )
+    style.map(
+        "Treeview.Heading",
+        background=[("active", colours["heading_hover"])]
+    )
+
+    style.configure("Art.Treeview", rowheight=THUMB_SIZE + 8) # Adjust row height for art display
+
+    return colours
+
+THUMB_SIZE = 40
+_thumb_cache: dict[str, "Image.Image"] = {}   # song_id -> PIL image, shared between views
+
 class CTkMenu(ctk.CTkFrame):
     MAX_HEIGHT = 200
     MENU_WIDTH = 180
@@ -60,7 +112,7 @@ class CTkMenu(ctk.CTkFrame):
         super().__init__(
             master,
             width=self.MENU_WIDTH,
-            height=50,
+            height=150,
             corner_radius=8,
             fg_color=("gray90", "gray14"),
             **kwargs
@@ -95,6 +147,106 @@ class CTkMenu(ctk.CTkFrame):
         )
 
         self.place_forget()
+
+
+    def add_rating(self, command):
+        rating_frame = ctk.CTkFrame(
+            self.content,
+            fg_color="transparent"
+        )
+        rating_frame.pack(fill="x", padx=4, pady=2)
+
+        # Rating label
+        ctk.CTkLabel(
+            rating_frame,
+            text="Rating",
+            anchor="w"
+        ).pack(fill="x", padx=8)
+
+        stars = ctk.CTkFrame(
+            rating_frame,
+            fg_color="transparent"
+        )
+        stars.pack(fill="x", padx=4)
+
+        for rating in range(1, 6):
+            ctk.CTkButton(
+                stars,
+                text="★",
+                width=28,
+                fg_color="transparent",
+                text_color="#E5B94C",
+                command=lambda r=rating: (
+                    self.hide(),
+                    command(r)
+                )
+            ).pack(side="left", expand=True)
+
+        self.options.append(rating_frame)
+        self._update_size()
+
+
+    def add_playlist_selector(self, playlists: dict, command):
+        playlist_frame = ctk.CTkFrame(
+            self.content,
+            fg_color="transparent"
+        )
+        playlist_frame.pack(fill="x", padx=4, pady=2)
+
+        expanded = {"value": False}
+
+        header = ctk.CTkButton(
+            playlist_frame,
+            text="Add to Playlist                    >",
+            anchor="w",
+            fg_color="transparent",
+            hover_color=("gray80", "gray25"),
+        )
+        header.pack(fill="x")
+
+        options_frame = ctk.CTkFrame(
+            playlist_frame,
+            fg_color="transparent"
+        )
+
+        def toggle():
+            if expanded["value"]:
+                options_frame.pack_forget()
+                expanded["value"] = False
+                header.configure(text="Add to Playlist                    >")
+            else:
+                options_frame.pack(fill="x", padx=(12, 0))
+                expanded["value"] = True
+                header.configure(text="Add to Playlist                    ⌄")
+
+            self._update_size()
+
+        header.configure(command=toggle)
+
+        if not playlists:
+            ctk.CTkLabel(
+                options_frame,
+                text="No playlists available",
+                text_color="gray"
+            ).pack(fill="x", padx=8, pady=4)
+
+        for playlist_name in playlists:
+            button = ctk.CTkButton(
+                options_frame,
+                text=playlist_name,
+                anchor="w",
+                fg_color="transparent",
+                hover_color=("gray80", "gray25"),
+                command=lambda name=playlist_name: (
+                    self.hide(),
+                    command(name)
+                )
+            )
+            button.pack(fill="x", padx=4, pady=1)
+
+        self.options.append(playlist_frame)
+        self._update_size()
+
 
     def add_command(self, label: str, command=None):
         def on_click():
@@ -136,7 +288,7 @@ class CTkMenu(ctk.CTkFrame):
         width = self.MENU_WIDTH
         height = self.menu_height
 
-        # Set outer frame dimensions.
+        # Set outer frame dimensions
         self.configure(
             width=width,
             height=height
@@ -147,7 +299,7 @@ class CTkMenu(ctk.CTkFrame):
         x = x_root - parent.winfo_rootx()
         y = y_root - parent.winfo_rooty()
 
-        # Keep inside screen boundaries.
+        # Keep inside screen boundaries
         if x_root + width > self.winfo_screenwidth():
             x -= x_root + width - self.winfo_screenwidth()
 
@@ -242,7 +394,14 @@ class ProgressBar(ctk.CTkFrame):
 
 
 class SongTable(ctk.CTkScrollableFrame):
+    """
+    A scrollable frame for displaying a list of songs.
+    """
     def __init__(self, master, songs: list[dict], **kwargs):
+        """
+        Songs is a list of dictionaries, each containing at least "title" and "artist" keys.
+        Eg: [{"title": "Song 1", "artist": "Artist A"}, {"title": "Song 2", "artist": "Artist B"}]
+        """
         super().__init__(master, **kwargs)
         self.grid_columnconfigure(1, weight=1)
         self.rows: list[tuple[ctk.BooleanVar, dict]] = [] 
@@ -782,6 +941,8 @@ class App(ctk.CTk):
         self.loop = -1          # -1: off, 0: loop whole, 1: loop song
         self.player = None
 
+        self.media_queue = queue.Queue()
+
         self.liked_play_after_id = None
         self.liked_play_song_id = None
         self.liked_play_elapsed = 0.0
@@ -891,7 +1052,40 @@ class App(ctk.CTk):
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.bind("<Configure>", self.on_resize, add="+")
 
+        self._start_media_keys()
+
     # helpers
+
+    def _start_media_keys(self):
+        actions = {
+            keyboard.Key.media_play_pause: "toggle",
+            keyboard.Key.media_next: "next",
+            keyboard.Key.media_previous: "previous",
+        }
+
+        def on_press(key):
+            action = actions.get(key)
+            if action:
+                self.media_queue.put(action)
+
+        self.media_listener = keyboard.Listener(on_press=on_press)
+        self.media_listener.daemon = True
+        self.media_listener.start()
+
+
+    def _handle_media_keys(self):
+        while not self.media_queue.empty():
+            action = self.media_queue.get()
+
+            if self.player is None:
+                continue   # nothing loaded yet, so there's nothing to control
+
+            if action == "toggle":
+                self.music_control._toggle_playback()
+            elif action == "next":
+                self.forward()
+            elif action == "previous":
+                self.rewind()
 
     def start_liked_play_timer(self, song_id: str):
         self.stop_liked_play_timer()
@@ -1094,6 +1288,17 @@ class App(ctk.CTk):
             f"{rating}/5" if rating is not None
             else f"Removed rating for {self.songs[song_id]['name']}"
         )
+
+    def add_song_to_playlist(self, song_id, playlist_name):
+        if playlist_name not in self.playlists:
+            return
+
+        if song_id not in self.playlists[playlist_name]:
+            self.playlists[playlist_name].append(song_id)
+
+        data = io.Read().read()
+        data["playlists"] = self.playlists
+        io.Write().write(data)
 
     def increment_song_plays(self, song_id: str):
         if song_id not in self.songs:
@@ -1416,6 +1621,7 @@ class App(ctk.CTk):
             self.right.grid()
 
     def on_close(self):
+        self.media_listener.stop()
         self.running = False
         self.destroy()
 
@@ -1434,6 +1640,7 @@ class App(ctk.CTk):
 
     def update_gui(self, dt: float):
         from datetime import datetime
+        self._handle_media_keys()
         self._check_track_end()
         self.fps_label.configure(text=f"FPS: {1 / dt if dt > 0 else 0:.1f}")
         self.dt_label.configure(text=f"{datetime.now().strftime('%X')}\n{datetime.now().strftime('%d/%m/%Y')}")
@@ -1446,7 +1653,7 @@ class App(ctk.CTk):
         width = int(self.winfo_screenwidth() * 0.8)
         height = int(self.winfo_screenheight() * 0.8)
         self.geometry(f"{width}x{height}")
-        
+
 
     def toggle_left(self):
         self.left_visible = not self.left_visible
@@ -1472,8 +1679,222 @@ class App(ctk.CTk):
             self.grid_columnconfigure(2, minsize=0)
 
 
+    # creation
+
+
+    def add_playlist(self, songs: list[str]):
+        """Add a new playlist to the library and save it."""
+
+        data = io.Read().read()
+        playlists = data.get("playlists") or {}
+
+        print(f"Existing playlists: {list(playlists.keys())}")
+        print(playlists)
+
+        self.newPLWindow = ctk.CTkToplevel(self)
+        self.newPLWindow.title("New Playlist")
+
+        self.newPLWindow.geometry("250x200")
+
+        # disable resizing
+        self.newPLWindow.resizable(False, False)
+
+        self.newPLWindow.grab_set()  # Make the window modal
+        self.newPLWindow.transient(self)  # Keep it on top of the main window
+        self.newPLWindow.focus_force()  # Force focus on the new window
+
+        ctk.CTkLabel(
+            self.newPLWindow,
+            text="New Playlist",
+            font=(self.font_family, 36)
+        ).grid(row=0, column=0, columnspan=2, pady=(20, 10))
+
+        self.playlist_name_entry = ctk.CTkEntry(
+            self.newPLWindow,
+            placeholder_text="Enter playlist name...",
+            font=(self.font_family, 16)
+        )
+        self.playlist_name_entry.grid(row=1, column=0, columnspan=2, pady=10, padx=20)
+
+        self.create_playlist_button = ctk.CTkButton(
+            self.newPLWindow,
+            text="Create Playlist",
+            command=self._create_playlist
+        )
+        self.create_playlist_button.grid(row=2, column=0, columnspan=2, pady=10)
+
+        self.newPLWindow.wait_window()  # Wait until the window is closed
+
+
+    def _create_playlist(self):
+        playlist_name = self.playlist_name_entry.get().strip()
+
+        if not playlist_name:
+            return
+
+        data = io.Read().read()
+        playlists = data.get("playlists") or {}
+
+        playlists[playlist_name] = []
+
+        data["playlists"] = playlists
+        io.Write().write(data)
+
+        self.playlists = playlists
+        self.left.refresh_playlists()
+
+
+    def open_playlist(self, playlist_name):
+        self.main.show_playlist(playlist_name)
+
+
+    # playlist control
+
+
+    def remove_playlist(self, playlist_name):
+        data = io.Read().read()
+        playlists = data.get("playlists") or {}
+
+        if playlist_name in playlists:
+            del playlists[playlist_name]
+
+        data["playlists"] = playlists
+        io.Write().write(data)
+
+        self.playlists = playlists
+        self.left.refresh_playlists()
+
+
+    def rename_playlist(self, old_name, new_name):
+        data = io.Read().read()
+        playlists = data.get("playlists") or {}
+
+        if old_name in playlists:
+            playlists[new_name] = playlists.pop(old_name)
+
+        data["playlists"] = playlists
+        io.Write().write(data)
+
+        self.playlists = playlists
+        self.left.refresh_playlists()
+
+
+
+    def add_songs_to_playlist(self, playlist_name: str):
+        if playlist_name not in self.playlists:
+            return
+
+        self.s = Setup(self)
+
+        self.tlw_AddSong = ctk.CTkToplevel(self)
+        self.tlw_AddSong.title(f"Add Songs to {playlist_name}")
+        self.tlw_AddSong.geometry("400x300")
+        self.tlw_AddSong.resizable(False, False)
+        self.tlw_AddSong.grab_set()
+        self.tlw_AddSong.transient(self)
+        self.tlw_AddSong.focus_force()
+
+        # Store selected songs by their unique IDs
+        self.finalsongs: dict[str, dict] = {}
+
+        # Give SongTable the format it expects, while retaining each song ID
+        songs = [
+            {
+                **song,
+                "title": song["name"],
+                "_song_id": song_id
+            }
+            for song_id, song in self.songs.items()
+        ]
+
+        self.tlw_AddSong.song_listbox = SongTable(
+            self.tlw_AddSong,
+            songs=songs
+        )
+
+        self.tlw_AddSong.song_listbox.pack(
+            fill="both",
+            expand=True,
+            padx=10,
+            pady=10
+        )
+
+        # Add songs to the temporary selection
+        def add_songs(chosen: list[dict]):
+            for song in chosen:
+                song_id = song["_song_id"]
+                self.finalsongs[song_id] = song
+
+            lg.info(f"{len(self.finalsongs)} songs currently selected")
+
+        # Select every song and add it to the temporary selection
+        def add_all():
+            table = self.tlw_AddSong.song_listbox
+
+            for var, _ in table.rows:
+                var.set(True)
+
+            add_songs(table.get_selected())
+
+        # Commit the temporary selection to the playlist
+        def on_confirm():
+            if not self.finalsongs:
+                lg.info("No songs selected")
+                return
+
+            confirm.configure(state="disabled")
+
+            playlist = self.playlists[playlist_name]
+
+            added = 0
+
+            for song_id in self.finalsongs:
+                if song_id not in playlist:
+                    playlist.append(song_id)
+                    added += 1
+
+            # Save the updated playlists
+            data = io.Read().read()
+            data["playlists"] = self.playlists
+            io.Write().write(data)
+
+            lg.info(f"Added {added} songs to playlist {playlist_name}")
+
+            self.tlw_AddSong.destroy()
+
+        # Selection controls
+        
+        button_frame = ctk.CTkFrame(self.tlw_AddSong, fg_color="transparent")
+        button_frame.pack(fill="x", padx=10, pady=(0, 10))
+
+        # Add selected songs
+        ctk.CTkButton(
+            button_frame,
+            text="Add selected",
+            command=lambda: add_songs(
+                self.tlw_AddSong.song_listbox.get_selected()
+            )
+        ).pack(side="left", expand=True, padx=5)
+
+        # Add every song
+        ctk.CTkButton(
+            button_frame,
+            text="Add all",
+            command=add_all
+        ).pack(side="left", expand=True, padx=5)
+
+        # Continue and commit selection
+        confirm = ctk.CTkButton(
+            button_frame,
+            text="Continue",
+            command=on_confirm
+        )
+        confirm.pack(side="left", expand=True, padx=5)
+
+
 class MusicControl(ctk.CTkFrame):
     TOOLBAR_SIDE_RESERVE = 300   # px kept clear each side for the loop/volume controls
+    master_volume = 1 / 3
 
     def __init__(self, master, *args, **kwargs):
         super().__init__(master, *args, **kwargs)
@@ -1537,7 +1958,7 @@ class MusicControl(ctk.CTkFrame):
 
 
     def set_volume(self, value):
-        pygame.mixer.music.set_volume(float(value))
+        sound.set_volume(value)
 
         icon = self.mute_icon if float(value) == 0 else self.volume_icon
         self.volume_label.configure(image=icon)
@@ -1918,28 +2339,121 @@ class Playlist(ctk.CTkFrame):
         super().__init__(master, **kwargs)
 
         self.app = self.winfo_toplevel()
+        colours = apply_tree_style(self.app)
+
+        self._images = {}                  # keeps PhotoImages alive
+        self._results = queue.Queue()      # worker threads -> GUI thread
+        self._pool = ThreadPoolExecutor(max_workers=4)
+        self._poll_id = None
+
+        self._placeholder = ImageTk.PhotoImage(
+            Image.new("RGB", (THUMB_SIZE, THUMB_SIZE), colours["alternate"])
+        )
+
+        columns = ("song", "artist", "album", "time", "rating")
 
         self.tree = ttk.Treeview(
             self,
-            columns=("song", "artist"),
-            show="headings"
+            columns=columns,
+            show="tree headings",
+            style="Art.Treeview",
+            selectmode="browse"
         )
 
-        self.tree.heading("song", text="Song")
-        self.tree.heading("artist", text="Artist")
+        headings = {
+            "song": "Song",
+            "artist": "Artist",
+            "album": "Album",
+            "time": "Time",
+            "rating": "Rating",
+        }
+
+        widths = {
+            "song": 240,
+            "artist": 180,
+            "album": 180,
+            "time": 70,
+            "rating": 100,
+        }
+
+        self.tree.heading("#0", text="")
+        self.tree.column("#0", width=THUMB_SIZE + 24, minwidth=THUMB_SIZE + 24, stretch=False)
+
+        for column in columns:
+            self.tree.heading(column, text=headings[column], anchor="w")
+            self.tree.column(
+                column,
+                width=widths[column],
+                minwidth=60,
+                anchor="w",
+                stretch=column in ("song", "artist", "album")   # these share any spare width
+            )
+
+        self.tree.tag_configure("evenrow", background=colours["background"], foreground=colours["foreground"])
+        self.tree.tag_configure("oddrow", background=colours["alternate"], foreground=colours["foreground"])
 
         self.tree.pack(fill="both", expand=True)
 
-        for song_id, song in songs.items():
+        for index, (song_id, song) in enumerate(songs.items()):
             self.tree.insert(
                 "",
                 "end",
                 iid=str(song_id),
-                values=(song["name"], song["artist"])
+                image=self._placeholder,
+                values=tuple(self.app._song_cells(str(song_id))[c] for c in columns),
+                tags=("evenrow" if index % 2 == 0 else "oddrow",)
             )
 
-        self.app.register_song_tree(self.tree)
+            url = song.get("coverImg")
+            if url:
+                self._pool.submit(self._fetch, str(song_id), url)
 
+        self.app.register_song_tree(self.tree)
+        self._poll()
+
+    def _fetch(self, song_id: str, url: str):
+        """Runs on a worker thread. Never touch Tk widgets here."""
+        try:
+            img = _thumb_cache.get(song_id)
+
+            if img is None:
+                # iTunes serves any size: you stored the 600px URL, so ask for 100px.
+                small = url.replace("600x600bb", "100x100bb")
+                response = requests.get(small, timeout=10)
+                response.raise_for_status()
+
+                img = (
+                    Image.open(io_P.BytesIO(response.content))
+                    .convert("RGB")
+                    .resize((THUMB_SIZE, THUMB_SIZE), Image.Resampling.LANCZOS)
+                )
+                _thumb_cache[song_id] = img
+
+            self._results.put((song_id, img))
+
+        except Exception as e:
+            lg.warning(f"Couldn't load thumbnail for {song_id}: {e}")
+
+    def _poll(self):
+        while not self._results.empty():
+            song_id, img = self._results.get()
+
+            if not self.tree.exists(song_id):
+                continue
+
+            photo = ImageTk.PhotoImage(img)    # must be created on the GUI thread
+            self._images[song_id] = photo
+            self.tree.item(song_id, image=photo)
+
+        self._poll_id = self.after(100, self._poll)
+
+    def destroy(self):
+        if self._poll_id is not None:
+            self.after_cancel(self._poll_id)
+            self._poll_id = None
+
+        self._pool.shutdown(wait=False, cancel_futures=True)
+        super().destroy()
 
 class Library(ctk.CTkFrame):
     def __init__(self, master, songs: dict[str, dict], **kwargs):
@@ -1950,6 +2464,8 @@ class Library(ctk.CTkFrame):
 
         app = self.winfo_toplevel()
         dark = app.theme.lower() == "dark"
+
+        self.app = app
 
         # Theme colours
         colours = {
@@ -2038,18 +2554,26 @@ class Library(ctk.CTkFrame):
             command=lambda: self.app.play_song(self.context_song_id)
         )
 
-        for rating in range(1, 6):
-            self.song_menu.add_command(
-                label=f"Rate {rating}/5",
-                command=lambda value=rating: self.app.set_song_rating(
-                    self.context_song_id, value
-                )
+        self.song_menu.add_rating(
+            lambda value: self.app.set_song_rating(
+                self.context_song_id, value
             )
+        )
 
         self.song_menu.add_command(
             label="Remove rating",
             command=lambda: self.app.set_song_rating(
                 self.context_song_id, None
+            )
+        )
+
+        playlists = self.app.playlists
+
+        self.song_menu.add_playlist_selector(
+            playlists,
+            lambda playlist_name: self.app.add_song_to_playlist(
+                self.context_song_id,
+                playlist_name
             )
         )
 
@@ -2541,6 +3065,7 @@ class RecentlyAdded(AutoHideScrollableFrame):
 
 class CollapsibleSection(ctk.CTkFrame):
     def __init__(self, master, title: str, on_add=None):
+        # on_add is a callback function that will be called when the "+" button is clicked, eg: on_add=lambda: self.add_playlist()
         super().__init__(master, fg_color="transparent")
         self.grid_columnconfigure(0, weight=1)
         self.title = title
@@ -2562,6 +3087,8 @@ class CollapsibleSection(ctk.CTkFrame):
 
 
     def add_item(self, text: str, command=None, image=None):
+        print(f"Adding item {text} to section {self.title}")
+
         button = ctk.CTkButton(
             self.body,
             text=text,
@@ -2586,22 +3113,57 @@ class CollapsibleSection(ctk.CTkFrame):
         self.toggle_btn.configure(text=f"{arrow}  {self.title}")
 
 
+    def clear_items(self):
+        for widget in self.body.winfo_children():
+            widget.destroy()
+
+
 class LeftSidebar(AutoHideScrollableFrame):
     """Left sidebar for navigation and options"""
     def __init__(self, master, plist_fromFile, songs, **kwargs):
         super().__init__(master, corner_radius=0, **kwargs)
         self._scrollbar.configure(width=SCROLLBAR_WIDTH)
         self.grid_columnconfigure(0, weight=1)
-        self.songs = songs
 
-        playlists = CollapsibleSection(self, "Playlists")
-        playlists.grid(row=0, column=0, sticky="ew", padx=5, pady=5)
+        self.songs = songs
+        self.playlists_data = plist_fromFile
+
+        app = self.winfo_toplevel()
+
+        self.playlist_menu = CTkMenu(app)
+
+        self.playlist_menu.add_command(
+            label="Open Playlist",
+            command=lambda: app.open_playlist(self.context_playlist_name)
+        )
+
+        self.playlist_menu.add_command(
+            label="Delete Playlist",
+            command=lambda: app.remove_playlist(self.context_playlist_name)
+        )
+
+        self.playlist_menu.add_command(
+            label="Rename Playlist",
+            command=lambda: app.rename_playlist(self.context_playlist_name)
+        )
+
+        self.playlist_menu.add_command(
+            label="Add Songs to Playlist",
+            command=lambda: app.add_songs_to_playlist(self.context_playlist_name)
+        )
+
+        self.playlist_section = CollapsibleSection(
+            self,
+            "Playlists",
+            on_add=self.add_playlist
+        )
+        self.playlist_section.grid(row=0, column=0, sticky="ew", padx=5, pady=5)
 
         library = CollapsibleSection(self, "Library")
         library.grid(row=1, column=0, sticky="ew", padx=5, pady=5)
 
         for name in plist_fromFile:
-            playlists.add_item(name, command=lambda n=name: self.onclick(n))
+            self.add_playlist_button(name)
 
         self.songs_button = library.add_item(
             "Songs",
@@ -2651,9 +3213,55 @@ class LeftSidebar(AutoHideScrollableFrame):
     def update_frame(self, dt: float):
         pass
 
+
+    def refresh_playlists(self):
+        self.playlist_section.clear_items()
+
+        for playlist_name in self.playlists_data:
+            self.add_playlist_button(playlist_name)
+
+
+    def add_playlist_button(self, playlist_name):
+        button = self.playlist_section.add_item(
+            text=playlist_name,
+            command=lambda name=playlist_name: self.onclick(name)
+        )
+
+        button.bind(
+            "<Button-3>",
+            lambda event, name=playlist_name:
+                self.show_playlist_menu(event, name),
+            add="+"
+        )
+
+        return button
+
+
+    def show_playlist_menu(self, event, playlist_name):
+        self.context_playlist_name = playlist_name
+
+        self.playlist_menu.show_at(
+            event.x_root,
+            event.y_root
+        )
+
+        return "break"
+
+
     def onclick(self, command: str):
         name = command.lower().replace(" ", "_")
-        panel = self.winfo_toplevel().main  # type: ignore
+        panel = self.winfo_toplevel().main
+
+        if command in self.playlists_data:
+            method = getattr(panel, "show_playlist", None)
+
+            if method is None:
+                lg.info(f"No playlist view available")
+                return
+
+            method(command)
+            return
+
         method = getattr(panel, f"show_{name}", None)
 
         if method is None:
@@ -2663,12 +3271,21 @@ class LeftSidebar(AutoHideScrollableFrame):
         method(self.songs)
 
 
+    def add_playlist(self):
+        self.winfo_toplevel().add_playlist(self.songs)
+
+
+    def open_playlist(self, playlist_name):
+        self.master.main.show_playlist(playlist_name)
+
+
 class MainPanel(ctk.CTkFrame):
     """Main panel for displaying content"""
     def __init__(self, master, **kwargs):
         super().__init__(master, **kwargs)
         self.update_idletasks()
 
+        self.app = self.winfo_toplevel()
         self.view = None
 
         self.grid_columnconfigure(0, weight=1)
@@ -2716,6 +3333,22 @@ class MainPanel(ctk.CTkFrame):
     def show_recently_added(self, _):
         self.clear()
         RecentlyAdded(self).pack(fill="both", expand=True)
+
+
+    def show_playlist(self, playlist_name):
+        playlist_ids = self.app.playlists.get(playlist_name, [])
+
+        playlist_songs = {
+            song_id: self.app.songs[song_id]
+            for song_id in playlist_ids
+            if song_id in self.app.songs
+        }
+
+        self.clear()
+        Playlist(self, playlist_songs).pack(
+            fill="both",
+            expand=True
+        )
 
 
 class RightSidebar(ctk.CTkFrame):

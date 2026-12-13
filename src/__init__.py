@@ -16,25 +16,26 @@ import time
 import locale
 import ctypes
 import io as io_P
+import tkinter as tk
+import tkinter.font as tkfont
+import babel.dates as bd
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from difflib import SequenceMatcher
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from tkinter import ttk
-import tkinter as tk
-import tkinter.font as tkfont
 from typing import Any, Tuple
 from urllib.parse import urlparse
 from mutagen import File as MutagenFile
 from datetime import datetime as dt
-import babel.dates as bd
+from pynput import keyboard
 
 # ==========================================
 # Third-party libraries
 # ==========================================
 
-from PIL import Image
+from PIL import Image, ImageTk
 import customtkinter as ctk
 import pygame
 import pydub as pd
