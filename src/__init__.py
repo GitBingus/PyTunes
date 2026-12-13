@@ -13,6 +13,8 @@ import subprocess
 import sys
 import threading
 import time
+import locale
+import ctypes
 import io as io_P
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -25,6 +27,8 @@ import tkinter.font as tkfont
 from typing import Any, Tuple
 from urllib.parse import urlparse
 from mutagen import File as MutagenFile
+from datetime import datetime as dt
+import babel.dates as bd
 
 # ==========================================
 # Third-party libraries

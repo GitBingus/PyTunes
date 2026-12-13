@@ -19,9 +19,38 @@ TEXT_COLOUR = "#FFFFFF"  # default, updated in App.__init__() based on theme
 LEFT_SIDEBAR_WIDTH = 150
 RIGHT_SIDEBAR_BASE_WIDTH = 180
 
+def get_system_locale():
+    try:
+        # Get the Windows system locale ID
+        lcid = ctypes.windll.kernel32.GetUserDefaultLCID()
+
+        # Convert it into a Babel-compatible locale identifier
+        return locale.windows_locale.get(lcid, "en_GB")
+
+    except AttributeError:
+        # Fallback for non-Windows systems
+        system_locale = locale.getlocale()[0]
+        return system_locale or "en_GB"
+
 def format_clock(seconds: float) -> str:
     minutes, secs = divmod(int(max(seconds, 0)), 60)
     return f"{minutes:02d}:{secs:02d}"
+
+def format_duration(duration_ms: int | None) -> str:
+    if duration_ms is None:
+        return "None"
+
+    total_seconds = duration_ms // 1000
+    minutes, seconds = divmod(total_seconds, 60)
+
+    return f"{minutes:02}:{seconds:02}"
+
+
+def format_rating(rating: int | None) -> str:
+    if rating is None:
+        return "☆☆☆☆☆"
+    
+    return "★" * rating + "☆" * (5 - rating)
 
 class CTkMenu(ctk.CTkFrame):
     MAX_HEIGHT = 200
@@ -537,6 +566,18 @@ class Setup:
                     song_id=song_id
                 )
 
+                currentDt = dt.today()
+
+                dateAdded = currentDt.date()
+                timeAdded = currentDt.time()
+
+                loc = get_system_locale()
+
+                parsed_dt = (
+                    f"{bd.format_date(dateAdded, locale=loc)}|"
+                    f"{timeAdded.strftime('%X')}"
+                )
+
                 songs[song_id] = {
                     "name": name,
                     "artist": artist,
@@ -545,6 +586,7 @@ class Setup:
                     "rating": None,
                     "totalplays": 0,
                     "likedplays": 0,
+                    "added": parsed_dt,
                     "genre": metadata["genre"],
                     "duration_ms": metadata.get("duration_ms"),
                 }
@@ -789,7 +831,7 @@ class App(ctk.CTk):
             sticky="ew"
         )
 
-        self.toolbar.grid_propagate(False)
+        self.toolbar.grid_propagate(False) # prevents the toolbar from resizing to fit its children
 
         self.music_control = MusicControl(
             self.toolbar,
@@ -818,17 +860,30 @@ class App(ctk.CTk):
 
         self.progress_label.pack(side="right", padx=10)
 
-        self.left = LeftSidebar(self, plist_fromFile=self.playlists, songs=self.songs, width=LEFT_SIDEBAR_WIDTH)
-        self.left.grid(row=1, column=0, sticky="nsew")
+        self.left_panel = ctk.CTkFrame(self, corner_radius=0, fg_color="transparent")
+        self.left_panel.grid(row=1, column=0, sticky="nsew")
+        self.left_panel.grid_columnconfigure(0, weight=1)
+        self.left_panel.grid_rowconfigure(0, weight=1)    # the sidebar takes all spare height
+
+        self.left = LeftSidebar(
+            self.left_panel,
+            plist_fromFile=self.playlists,
+            songs=self.songs,
+            width=LEFT_SIDEBAR_WIDTH
+        )
+        self.left.grid(row=0, column=0, sticky="nsew")
+
+        self.fps_label = ctk.CTkLabel(self.left_panel, text="FPS: 0")
+        self.fps_label.grid(row=1, column=0, sticky="w", padx=10, pady=(5, 0))
+
+        self.dt_label = ctk.CTkLabel(self.left_panel, text="")
+        self.dt_label.grid(row=2, column=0, sticky="w", padx=10, pady=(0, 5))
 
         self.main = MainPanel(self)
         self.main.grid(row=1, column=1, sticky="nsew", padx=5, pady=5)
 
         self.right = RightSidebar(self, width=self.get_right_sidebar_width())
         self.right.grid(row=1, column=2, sticky="nsew")
-
-        self.fps_label = ctk.CTkLabel(self, text="FPS: 0")
-        self.fps_label.grid()
 
         self.running = True
         self.last_frame = time.perf_counter()
@@ -919,7 +974,8 @@ class App(ctk.CTk):
         """Register a song table with the global event handlers."""
 
         if tree not in self.song_trees:
-            self.song_trees.append(tree)
+                self.song_trees.append(tree)
+                tree.bind("<Destroy>", lambda e, t=tree: self._forget_song_tree(t), add="+")
 
         tree.bind(
             "<<TreeviewSelect>>",
@@ -932,6 +988,12 @@ class App(ctk.CTk):
             self._on_song_double_click,
             add="+"
         )
+
+
+    
+    def _forget_song_tree(self, tree: ttk.Treeview):
+        if tree in self.song_trees:
+            self.song_trees.remove(tree)
 
 
     def _on_song_selected(self, event):
@@ -1024,7 +1086,7 @@ class App(ctk.CTk):
                     tree.set(
                         song_id,
                         "rating",
-                        rating if rating is not None else "—"
+                        format_rating(rating) if rating is not None else "-"
                     )
 
         lg.info(
@@ -1055,25 +1117,35 @@ class App(ctk.CTk):
         self.update_song_trees(song_id)
 
 
+    def _song_cells(self, song_id: str) -> dict[str, str]:
+        song = self.songs[song_id]
+        duration = song.get("duration_ms")
+        rating = song.get("rating")
+
+        return {
+            "song": Library.truncate_text(song.get("name", "Unknown")),
+            "artist": Library.truncate_text(song.get("artist", "Unknown")),
+            "album": Library.truncate_text(song.get("album") or "-"),
+            "time": format_duration(duration) if duration is not None else "-",
+            "rating": format_rating(rating) if rating is not None else "-",
+            "plays": f"{song.get('likedplays', 0)}({song.get('totalplays', 0)})",
+        }
+
+
     def update_song_trees(self, song_id: str):
+        if song_id not in self.songs:
+            return
+
+        cells = self._song_cells(song_id)
+
         for tree in self.song_trees:
-            if tree.exists(song_id):
-                song = self.songs.get(song_id)
-                if not song:
-                    continue
+            if not tree.exists(song_id):
+                continue
 
-                tree.item(
-                    song_id,
-                    values=(
-                        song.get("name", ""),
-                        song.get("artist", ""),
-                        song.get("album", ""),
-                        # Keep the rest of your existing column values here.
-                        song.get("rating"),
-                        f"{song.get('likedplays', 0)}({song.get('totalplays', 0)})"
-                    )
-                )
-
+            # Only touch columns this tree actually has ("rank" is left alone).
+            for column in tree["columns"]:
+                if column in cells:
+                    tree.set(song_id, column, cells[column])
 
     def play_song(self, song_id: str):
         self.import_progress.configure(
@@ -1361,8 +1433,10 @@ class App(ctk.CTk):
         self.after(max(1, round((self.FRAME_TIME - elapsed) * 1000)), self.heartbeat)
 
     def update_gui(self, dt: float):
+        from datetime import datetime
         self._check_track_end()
         self.fps_label.configure(text=f"FPS: {1 / dt if dt > 0 else 0:.1f}")
+        self.dt_label.configure(text=f"{datetime.now().strftime('%X')}\n{datetime.now().strftime('%d/%m/%Y')}")
 
         self.left.update_frame(dt)
         self.main.update_frame(dt)
@@ -1372,15 +1446,16 @@ class App(ctk.CTk):
         width = int(self.winfo_screenwidth() * 0.8)
         height = int(self.winfo_screenheight() * 0.8)
         self.geometry(f"{width}x{height}")
+        
 
     def toggle_left(self):
         self.left_visible = not self.left_visible
 
         if self.left_visible:
             self.grid_columnconfigure(0, minsize=LEFT_SIDEBAR_WIDTH if self.left_visible else 0)
-            self.left.grid()
+            self.left_panel.grid()
         else:
-            self.left.grid_remove()
+            self.left_panel.grid_remove()
             self.grid_columnconfigure(0, minsize=0)
 
     def toggle_right(self):
@@ -1398,6 +1473,8 @@ class App(ctk.CTk):
 
 
 class MusicControl(ctk.CTkFrame):
+    TOOLBAR_SIDE_RESERVE = 300   # px kept clear each side for the loop/volume controls
+
     def __init__(self, master, *args, **kwargs):
         super().__init__(master, *args, **kwargs)
 
@@ -1437,11 +1514,26 @@ class MusicControl(ctk.CTkFrame):
         self.song_ID = None
 
         self.song_name_label, self.artist_label = self._init_song_info(
-            self,
+            self.app.toolbar,
             prefix="toolbar"
         )
 
         self._init_buttons()
+
+        self.app.toolbar.bind("<Configure>", self._fit_toolbar_text, add="+")
+        self.app.after_idle(self._fit_toolbar_text)
+
+
+    def _fit_toolbar_text(self, event=None):
+        width = self.app.toolbar.winfo_width()
+        limit = max(150, width - 2 * self.TOOLBAR_SIDE_RESERVE)
+
+        if getattr(self, "_last_wrap", None) == limit:
+            return
+        self._last_wrap = limit
+
+        self.song_name_label.configure(wraplength=limit)
+        self.artist_label.configure(wraplength=limit)
 
 
     def set_volume(self, value):
@@ -1930,8 +2022,8 @@ class Library(ctk.CTkFrame):
             "artist": 180,
             "album": 180,
             "time": 110,
-            "rating": 80,
-            "plays": 80
+            "rating": 100,
+            "plays": 50
         }
 
         self.all_columns = ("song", "artist", "album", "time", "rating", "plays")
@@ -2011,7 +2103,7 @@ class Library(ctk.CTkFrame):
                 self.truncate_text(song.get("artist", "Unknown")),
                 self.truncate_text(song.get("album") or "-"),
                 time_text,
-                self.format_rating(song.get("rating")) if song.get("rating") is not None else "-",
+                format_rating(song.get("rating")) if song.get("rating") is not None else "-",
                 f"{song.get("likedplays", 0)}({song.get("totalplays", 0)})"
             )
 
@@ -2045,19 +2137,11 @@ class Library(ctk.CTkFrame):
                 song.get("name", ""),
                 song.get("artist", ""),
                 song.get("album", ""),
-                self.format_duration(song.get("duration_ms", 0)),
-                self.format_rating(song.get("rating")),
+                format_duration(song.get("duration_ms", 0)),
+                format_rating(song.get("rating", 0)),
                 f"{song.get('likedplays', 0)}({song.get('totalplays', 0)})"
             )
         )
-
-
-    @staticmethod
-    def format_rating(rating: int | None) -> str:
-        if rating is None:
-            return "☆☆☆☆☆"
-
-        return "★" * rating + "☆" * (5 - rating)
 
 
     def _on_resize(self, event):
@@ -2135,6 +2219,324 @@ class Library(ctk.CTkFrame):
         self.tree.focus(song_id)
 
         self.song_menu.show_at(event.x_root, event.y_root)
+
+
+class MostPlayed(ctk.CTkFrame):
+    REFRESH_TICKS = 60   # about once a second at 60 FPS
+
+    def __init__(self, master, **kwargs):
+        """
+        A view that shows the most played songs in the library
+        """
+        super().__init__(master, **kwargs)
+        self.app = self.winfo_toplevel()
+
+
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(1, weight=1, uniform="rows")   # the table
+        self.grid_rowconfigure(2, weight=1, uniform="rows")   # empty space below it
+
+        self.topBar = ctk.CTkFrame(self, fg_color="transparent")
+        self.topBar.grid(row=0, column=0, sticky="ew", padx=5, pady=5)
+        
+        
+        ctk.CTkLabel(
+            self.topBar,
+            text="Most Played",
+            font=(self.app.font_family, 32, "bold"),
+            anchor="w"
+        ).pack(fill="x", padx=5)
+
+        self.summary_label = ctk.CTkLabel(
+            self.topBar,
+            text="",
+            font=(self.app.font_family, 10, "bold"),
+            anchor="w"
+        )
+        self.summary_label.pack(fill="x", padx=5)
+
+        self._ticks = 0
+        self._signature = None
+        self._last_count = None
+        self.refresh_summary()
+
+        self.show_table(self.winfo_toplevel().songs)
+
+        ctk.CTkLabel(
+            self,
+            text="Explore",
+            font=(self.app.font_family, 42, "bold"),
+            anchor="w"
+        ).grid(row=2, column=0, sticky="n", padx=5, pady=(20, 5))
+
+
+    def show_table(self, songs: dict[str, dict]): 
+        dark = self.app.theme.lower() == "dark"
+
+        # Theme colours
+        colours = {
+            "background": "#242424" if dark else "#FFFFFF",
+            "foreground": "#F2F2F2" if dark else "#202020",
+            "alternate": "#2D2D2D" if dark else "#F0F0F0",
+            "heading": "#303030" if dark else "#D9D9D9",
+            "heading_hover": "#404040" if dark else "#C8C8C8",
+            "selected": "#1F6AA5",
+            "selected_text": "#FFFFFF"
+        }
+
+        # Configure ttk styling
+        style = ttk.Style(self)
+        style.theme_use("default")
+
+        style.configure(
+            "Treeview",
+            background=colours["background"],
+            foreground=colours["foreground"],
+            fieldbackground=colours["background"],
+            rowheight=34,
+            borderwidth=0,
+            font=(self.app.font_family, 12)
+        )
+
+        style.map(
+            "Treeview",
+            background=[("selected", colours["selected"])],
+            foreground=[("selected", colours["selected_text"])]
+        )
+
+        bg = colours["background"]
+
+        style.configure(
+            "Hidden.Vertical.TScrollbar",
+            background=bg,        # the thumb you drag
+            troughcolor=bg,       # the track behind it
+            bordercolor=bg,
+            lightcolor=bg,
+            darkcolor=bg,
+            arrowcolor=bg,
+            borderwidth=0,
+            relief="flat"
+        )
+
+        # The default theme recolours the thumb on hover and while dragging.
+        # Map those states back to the background so it never appears.
+        style.map(
+            "Hidden.Vertical.TScrollbar",
+            background=[("active", bg), ("pressed", bg)],
+            arrowcolor=[("active", bg), ("pressed", bg)]
+        )
+
+        style.configure(
+            "Treeview.Heading",
+            background=colours["heading"],
+            foreground=colours["foreground"],
+            relief="flat",
+            borderwidth=0,
+            padding=(10, 9),
+            font=(self.app.font_family, 12, "bold")
+        )
+
+        style.map(
+            "Treeview.Heading",
+            background=[("active", colours["heading_hover"])]
+        )
+
+        columns = ("rank", "song", "artist", "plays")
+
+        holder = ctk.CTkFrame(self, fg_color="transparent")
+        holder.grid(row=1, column=0, sticky="nsew")
+
+        self.tree = ttk.Treeview(
+            holder,
+            columns=columns,
+            show="headings",
+            style="Treeview",
+            selectmode="browse",
+            height=1
+        )
+
+        headings = {
+            "rank": "#",
+            "song": "Song",
+            "artist": "Artist",
+            "plays": "Plays",
+        }
+
+        widths = {
+            "rank": 50,
+            "song": 250,
+            "artist": 180,
+            "plays": 75,
+        }
+
+        self.all_columns = columns
+
+        for col in columns:
+            self.tree.heading(col, text=headings[col], anchor="w")
+            self.tree.column(
+                col,
+                width=widths[col],
+                minwidth=40,
+                anchor="w",
+                stretch=col in ("song", "artist")
+            )
+
+        self.tree.tag_configure(
+            "evenrow",
+            background=colours["background"],
+            foreground=colours["foreground"]
+        )
+
+        self.tree.tag_configure(
+            "oddrow",
+            background=colours["alternate"],
+            foreground=colours["foreground"]
+        )
+        
+        self.tree.pack(side="left", fill="both", expand=True)
+
+        self.refresh_table()
+
+        self.app = self.winfo_toplevel()
+        self.app.register_song_tree(self.tree)
+
+        self.after_idle(self.autofit_columns)
+
+
+    def _play_key(self, song_id: str):
+        song = self.app.songs[song_id]
+        return (song.get("likedplays", 0), song.get("totalplays", 0))
+    
+
+    def refresh_table(self):
+        songs = self.app.songs
+        order = sorted(songs, key=self._play_key, reverse=True)
+
+        # Cheap fingerprint: the order plus the counts that decide it.
+        signature = tuple((sid, *self._play_key(sid)) for sid in order)
+
+        if signature == self._signature:
+            return   # nothing changed, so leave the widget alone
+
+        self._signature = signature
+
+        # Songs that were removed from the library.
+        for iid in self.tree.get_children():
+            if iid not in songs:
+                self.tree.delete(iid)
+
+        for index, sid in enumerate(order):
+            song = songs[sid]
+
+            values = (
+                str(index + 1),
+                self.truncate_text(song.get("name", "Unknown")),
+                self.truncate_text(song.get("artist", "Unknown")),
+                f"{song.get('likedplays', 0)}({song.get('totalplays', 0)})",
+            )
+            tag = "evenrow" if index % 2 == 0 else "oddrow"
+
+            if self.tree.exists(sid):
+                self.tree.item(sid, values=values, tags=(tag,))
+                self.tree.move(sid, "", index)
+            else:
+                # A song added while the view is open.
+                self.tree.insert("", index, iid=sid, values=values, tags=(tag,))
+
+
+    def autofit_columns(self):
+        font = tkfont.Font(
+            family=self.app.font_family,
+            size=12
+        )
+        heading_font = tkfont.Font(
+            family=self.app.font_family,
+            size=12,
+            weight="bold"
+        )
+
+        for column in self.all_columns:
+            # Measure the heading.
+            max_width = heading_font.measure(
+                self.tree.heading(column, "text")
+            )
+
+            # Measure every cell in the column.
+            for item in self.tree.get_children():
+                value = str(
+                    self.tree.set(item, column)
+                )
+
+                max_width = max(
+                    max_width,
+                    font.measure(value)
+                )
+
+            # Add padding.
+            self.tree.column(
+                column,
+                width=max_width + 30
+            )
+
+    
+    @staticmethod
+    def truncate_text(value: str, limit: int = 30) -> str:
+        if len(value) > limit:
+            return value[:limit - 3] + "..."
+        return value
+
+
+    def _summary_text(self) -> str:
+        songs = self.winfo_toplevel().songs
+        count = len(songs)
+
+        totalSeconds = sum(song.get("duration_ms") or 0 for song in songs.values()) // 1000
+
+        if totalSeconds >= 3600:
+            hours, remainingSeconds = divmod(totalSeconds, 3600)
+            durationText = f"{hours} hours, {remainingSeconds // 60:02d} minutes"
+        else:
+            minutes, seconds = divmod(totalSeconds, 60)
+            durationText = f"{minutes:02d} minutes, {seconds:02d} seconds"
+
+        return f"{count} Song{'s' if count != 1 else ''} - {durationText}"
+
+    def refresh_summary(self):
+        text = self._summary_text()
+
+        # Only touch the widget when something changed, so we don't redraw it needlessly.
+        if text != self.summary_label.cget("text"):
+            self.summary_label.configure(text=text)
+
+        self._last_count = len(self.winfo_toplevel().songs)
+
+    def update_frame(self, dt: float):
+        self.refresh_table()
+        self._ticks += 1
+
+        count_changed = len(self.winfo_toplevel().songs) != self._last_count
+
+        if count_changed or self._ticks >= self.REFRESH_TICKS:
+            self._ticks = 0
+            self.refresh_summary()
+
+
+class RecentlyAdded(AutoHideScrollableFrame):
+    def __init__(self, master, **kwargs):
+        """
+        A view that shows the most recently added songs in the library
+        """
+        super().__init__(master, **kwargs)
+
+        self.topBar = ctk.CTkFrame(self, fg_color="transparent")
+        self.topBar.pack(fill="x", padx=5, pady=5)
+
+        ctk.CTkLabel(
+            self.topBar,
+            text="Recently Added",
+            font=(self.winfo_toplevel().font_family, 32, "bold"),
+            anchor="w"
+        ).pack(side="left", padx=5)
 
 
 class CollapsibleSection(ctk.CTkFrame):
@@ -2218,6 +2620,34 @@ class LeftSidebar(AutoHideScrollableFrame):
             lambda event: self.songs_menu.show_at(event.x_root, event.y_root)
         )
 
+        self.most_played_button = library.add_item(
+            "Most Played",
+            command=lambda: self.onclick("Most Played")
+        )
+        self.most_played_menu = CTkMenu(self.winfo_toplevel())
+        self.most_played_menu.add_command(
+            label="Open Most Played",
+            command=lambda: self.onclick("Most Played")
+        )
+        self.most_played_button.bind(
+            "<Button-3>",
+            lambda event: self.most_played_menu.show_at(event.x_root, event.y_root)
+        )
+
+        self.recently_added_button = library.add_item(
+            "Recently Added",
+            command=lambda: self.onclick("Recently Added")
+        )
+        self.recently_added_menu = CTkMenu(self.winfo_toplevel())
+        self.recently_added_menu.add_command(
+            label="Open Recently Added",
+            command=lambda: self.onclick("Recently Added")
+        )
+        self.recently_added_button.bind(
+            "<Button-3>",
+            lambda event: self.recently_added_menu.show_at(event.x_root, event.y_root)
+        )
+
     def update_frame(self, dt: float):
         pass
 
@@ -2239,15 +2669,19 @@ class MainPanel(ctk.CTkFrame):
         super().__init__(master, **kwargs)
         self.update_idletasks()
 
+        self.view = None
+
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
         self.tl = self.winfo_toplevel()
 
 
     def update_frame(self, dt: float):
-        pass
+        if self.view is not None and hasattr(self.view, "update_frame"):
+            self.view.update_frame(dt)
 
     def clear(self):
+        self.view = None
         for widget in self.winfo_children():
             widget.destroy()
 
@@ -2273,6 +2707,15 @@ class MainPanel(ctk.CTkFrame):
             fill="both",
             expand=True
         )
+
+    def show_most_played(self, songs):
+        self.clear()
+        self.view = MostPlayed(self)
+        self.view.pack(fill="both", expand=True)
+
+    def show_recently_added(self, _):
+        self.clear()
+        RecentlyAdded(self).pack(fill="both", expand=True)
 
 
 class RightSidebar(ctk.CTkFrame):
@@ -2345,7 +2788,7 @@ class RightSidebar(ctk.CTkFrame):
 
 
     def update_frame(self, dt: float):
-        # 60 redraws a second is pointless for a clock, so throttle to ~10Hz.
+        # 60 redraws a second is pointless for a clock, so throttle to ~10Hz
         self._since_update += dt
         if self._since_update < 0.1:
             return
@@ -2374,20 +2817,23 @@ class RightSidebar(ctk.CTkFrame):
 
 
     def resize_sidebar(self, width, height):
-        # Don't resize while the widget is being initialised.
+        self.song_name_label.configure(wraplength=width - 30)
+        self.artist_label.configure(wraplength=width - 30)
+
+        # Don't resize while the widget is being initialised
         if width <= 1 or height <= 1:
             return
 
         album_size = width - 30
 
-        # Keep the artwork within the available height.
+        # Keep the artwork within the available height
         max_album_height = int(height * 0.55)
         album_size = min(album_size, max_album_height)
 
         # Prevent it becoming excessively small or large.
         album_size = max(80, album_size)
 
-        # Resize the existing album artwork.
+        # Resize the existing album artwork
         if hasattr(self, "album_art_image_original"):
             image = self.album_art_image_original.copy()
             image = image.resize(
@@ -2403,11 +2849,11 @@ class RightSidebar(ctk.CTkFrame):
 
             self.album_art.configure(image=self.album_art_image)
 
-        # Keep the progress bar and controls full-width.
+        # Keep the progress bar and controls full-width
         self.progress_frame.configure(width=width - 30)
         self.controls_frame.configure(width=width - 20)
 
-        # Update the controls' button sizes.
+        # Update the controls' button sizes
         self.app.music_control.resize_controls()
 
 
