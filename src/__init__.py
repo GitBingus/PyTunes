@@ -15,6 +15,7 @@ import threading
 import time
 import locale
 import ctypes
+import random
 import io as io_P
 import tkinter as tk
 import tkinter.font as tkfont

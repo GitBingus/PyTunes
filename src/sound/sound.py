@@ -467,9 +467,10 @@ def set_volume(value):
 
 
 class Play:
-    def __init__(self, song_ID: int, songs):
+    def __init__(self, song_ID: int, songs, queue):
         self.song_ID: int = song_ID
-        self.songs = songs
+        self.metadata = songs
+        self.queue = queue
 
         self.volume = MASTER_VOLUME
 
@@ -482,6 +483,10 @@ class Play:
     def load(self, song_path):
         pygame.mixer.music.load(song_path)
         pygame.mixer.music.set_volume(self.volume)
+
+
+    def set_queue(self, queue: list[str]) -> None:
+        self.queue = list(queue)
 
 
     def _play(self):
@@ -518,7 +523,7 @@ class Play:
         except Exception as e:
             lg.warning(f"Couldn't read length of {audio_file}: {e}")
 
-        ms = self.songs.get(str(self.song_ID), {}).get("duration_ms")
+        ms = self.metadata.get(str(self.song_ID), {}).get("duration_ms")
         return ms / 1000 if ms else 0.0
 
 
@@ -565,14 +570,14 @@ class Play:
             self.seek(0.0)
             return
 
-        song_ids = list(self.songs.keys())
+        song_ids = self.queue
         current_index = song_ids.index(str(self.song_ID))
 
         self.song_ID = song_ids[(current_index - 1) % len(song_ids)]
         self._play()
 
     def forward(self):
-        song_ids = list(self.songs.keys())
+        song_ids = self.queue
         current_index = song_ids.index(str(self.song_ID))
 
         next_song_id = song_ids[(current_index + 1) % len(song_ids)]

@@ -26,7 +26,9 @@ def run():
         gui.App.font_family =   settings['font']['font-family']
         gui.App.font_size   =   settings['font']['font-size']
         gui.App.theme       =   settings['theme']
-
+        gui.App.cacheLoc    =   settings['cacheLoc']
+        gui.App.loop        =   settings['loop']
+        gui.App.shuffle     =   settings['shuffle']
         gui.App.useScreenDimsForWH  = settings['useScreenDimsForWH']
         gui.App.playlists   = settings.get('playlists', [])
         gui.App.songs       = settings.get('songs', [])              

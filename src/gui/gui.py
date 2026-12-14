@@ -442,7 +442,7 @@ class Setup:
     def __init__(self, app: "App"):
         self.app = app
         self.panel = app.main
-        self.progress: dict[str, str] = {}
+        self.progress: dict[str, str|int|bool] = {}
         self.finalsongs: dict[str, dict] = {}
 
     # building blocks
@@ -500,6 +500,11 @@ class Setup:
     # step 2: music
 
     def _show_music_step(self):
+        # add loop and shuffle
+
+        self.progress["loop"] = -1
+        self.progress["shuffle"] = False
+
         self.panel.clear()
         self._title("Would you like to add music now?")
         self._button("Yes", self._show_platforms, fg_color="#2E8B57")
@@ -836,6 +841,7 @@ class Setup:
 
     def _finish_app(self):
         self.app.import_progress.configure(text="")
+        self.app.import_progress.destroy()  # remove the progress label from the bottom of the window
         self.panel.show_songs(self.app.songs)
 
 
@@ -918,6 +924,9 @@ class App(ctk.CTk):
     font_size: int
     theme: str
     useScreenDimsForWH: bool
+    cacheLoc: str
+    loop: int
+    shuffle: bool
     dims: list[int]
     playlists: dict[str, dict]
     songs: dict[str, dict]
@@ -937,11 +946,12 @@ class App(ctk.CTk):
         self.song_trees = []
 
         self.is_playing = False
-        self.shuffle = False
-        self.loop = -1          # -1: off, 0: loop whole, 1: loop song
         self.player = None
 
         self.media_queue = queue.Queue()
+        self.songQueue: list[str] = list(self.songs)
+        if self.shuffle:
+            random.shuffle(self.songQueue)
 
         self.liked_play_after_id = None
         self.liked_play_song_id = None
@@ -1109,6 +1119,13 @@ class App(ctk.CTk):
             250,
             self._check_liked_play_timer
         )
+
+    
+    def shuffle_songs(self) -> list[str]:
+        """Return a shuffled list of songs."""
+        self.songQueue = list(self.songs)
+        random.shuffle(self.songQueue)
+        return self.songQueue
 
 
     def _check_liked_play_timer(self):
@@ -1368,7 +1385,8 @@ class App(ctk.CTk):
         lg.info(f"Playing: {name} - {artist}")
 
         try:
-            self.player = sound.Play(song_id, self.songs)
+            lg.debug(self.shuffle)
+            self.player = sound.Play(song_id, self.songs, self.songQueue)
             if self.player._started:
                 self.increment_song_plays(song_id)
                 self.start_liked_play_timer(song_id)
@@ -1459,8 +1477,8 @@ class App(ctk.CTk):
             self.player.seek(0.0)
             return
 
-        last_id = list(self.songs.keys())[-1]
-        at_end_of_list = str(self.player.song_ID) == last_id
+        queue = self.player.queue
+        at_end_of_list = bool(queue) and str(self.player.song_ID) == queue[-1]
 
         # Loop off: the list has run out, so cue the last song at 0:00, paused.
         if at_end_of_list and self.loop == -1:
@@ -1596,6 +1614,7 @@ class App(ctk.CTk):
             self.after(200, self._poll_downloads, updates, start, on_finished)
         elif on_finished:
             on_finished(failed_songs)
+            self.progress_label.destroy()  # remove the progress label
 
     # window
 
@@ -1761,23 +1780,91 @@ class App(ctk.CTk):
         data["playlists"] = playlists
         io.Write().write(data)
 
-        self.playlists = playlists
+        self.left.playlists_data = self.playlists
         self.left.refresh_playlists()
 
 
-    def rename_playlist(self, old_name, new_name):
+    def rename_playlist(self, name):
         data = io.Read().read()
         playlists = data.get("playlists") or {}
+        if name not in playlists:
+            return
 
-        if old_name in playlists:
-            playlists[new_name] = playlists.pop(old_name)
+        self.tlw_changeName = ctk.CTkToplevel(self)
+        self.tlw_changeName.title(f"Change name of {name}")
+        self.tlw_changeName.geometry("400x300")
+        self.tlw_changeName.resizable(False, False)
+        self.tlw_changeName.grab_set()
+        self.tlw_changeName.transient(self)
+        self.tlw_changeName.focus_force()
 
-        data["playlists"] = playlists
-        io.Write().write(data)
+        ctk.CTkLabel(
+            self.tlw_changeName,
+            text=f"Change name of {name}",
+            font=(self.font_family, 24),
+            wraplength=350
+        ).pack(pady=20)
 
-        self.playlists = playlists
+        ctk.CTkLabel(
+            self.tlw_changeName,
+            text="Enter new name:",
+            font=(self.font_family, 16)
+        ).pack(pady=10)
+
+        newName = ctk.CTkEntry(
+            self.tlw_changeName,
+            placeholder_text=name,
+            width=250,
+            font=(self.font_family, 16)
+        )
+        newName.pack(pady=10)
+
+        def on_confirm():
+            new_name = newName.get().strip()
+            if not new_name:
+                ctk.CTkLabel(
+                    self.tlw_changeName,
+                    text="New name cannot be empty.",
+                    font=(self.font_family, 14),
+                    fg_color="transparent",
+                    text_color="red"
+                ).pack(pady=10)
+
+                return
+
+            if new_name == name:
+                ctk.CTkLabel(
+                    self.tlw_changeName,
+                    text="New name is the same as the old name.",
+                    font=(self.font_family, 14),
+                    fg_color="transparent",
+                    text_color="red"
+                ).pack(pady=10)
+
+                return
+
+            data = io.Read().read()
+            playlists = data.get("playlists") or {}
+
+            if name in playlists:
+                playlists[new_name] = playlists.pop(name)
+
+            data["playlists"] = playlists
+            io.Write().write(data)
+
+            self.playlists = playlists
+            self.left.refresh_playlists()
+
+            return self.tlw_changeName.destroy()
+
+        ctk.CTkButton(
+            self.tlw_changeName,
+            text="Confirm",
+            command=on_confirm,
+            font=(self.font_family, 16)
+        ).pack(pady=10)
+
         self.left.refresh_playlists()
-
 
 
     def add_songs_to_playlist(self, playlist_name: str):
@@ -1922,12 +2009,15 @@ class MusicControl(ctk.CTkFrame):
             command=self.set_volume
         )
 
-        self.volume_slider.set(0.5)
+        self.volume_slider.set(1.0)
         self.volume_slider.pack(side="right", padx=20)
 
         self.loop0_icon = self._load_icon("repeat", 26, self.theme_text_colour)
         self.loop1_icon = self._load_icon("repeat-1", 26, self.theme_text_colour)
         self.notloop_icon = self._load_icon("repeat-off", 26, self.theme_text_colour)
+
+        self.shuffle_on_icon = self._load_icon("shuffle", 26, "#22c55e")
+        self.shuffle_off_icon = self._load_icon("shuffle", 26, "#ef4444")
 
         self.volume_icon = self._load_icon("volume-2", 24, self.theme_text_colour)
         self.mute_icon = self._load_icon("volume-x", 24, self.theme_text_colour)
@@ -2065,8 +2155,19 @@ class MusicControl(ctk.CTkFrame):
             text_color=("gray10", "white"),
             command=self._toggle_loop
         )
-
         self.loop_button.pack(side='right', padx=3, pady=5)
+    
+        self.shuffle_button = ctk.CTkButton(
+            self.app.toolbar,
+            image=self.shuffle_off_icon,
+            text="",
+            corner_radius=20,
+            fg_color=("gray85", "gray20"),
+            hover_color=("gray75", "gray30"),
+            text_color=("gray10", "white"),
+            command=self._toggle_shuffle
+        )
+        self.shuffle_button.pack(side='right', padx=3, pady=5)
 
         self.app.after_idle(self.resize_controls)
 
@@ -2134,6 +2235,13 @@ class MusicControl(ctk.CTkFrame):
             height=button_size,
             corner_radius=button_size // 2,
             image=self._loop_icon()
+        )
+
+        self.shuffle_button.configure(
+            width=button_size,
+            height=button_size,
+            corner_radius=button_size // 2,
+            image=self._shuffle_icon()
         )
 
     def _init_song_info(self, parent, prefix=""):
@@ -2266,6 +2374,28 @@ class MusicControl(ctk.CTkFrame):
             0: self.loop0_icon,
             1: self.loop1_icon,
         }[self.app.loop]
+
+
+    def _shuffle_icon(self):
+        return self.shuffle_on_icon if self.app.shuffle else self.shuffle_off_icon
+
+    def _toggle_shuffle(self):
+        self.app.shuffle = not self.app.shuffle
+        lg.info(f"Shuffle {'enabled' if self.app.shuffle else 'disabled'}")
+        lg.info(f"Current song ID: {self.app.player.song_ID if self.app.player else None}")
+        lg.info(f"Current shuffle state: {self.app.shuffle}")
+
+        new_queue = (
+            self.app.shuffle_songs()
+            if self.app.shuffle
+            else list(self.app.songs)
+        )
+        self.app.songQueue = new_queue
+
+        if self.app.player:
+            self.app.player.set_queue(new_queue)
+
+        self.shuffle_button.configure(image=self._shuffle_icon())
 
 
     def _rewind(self):

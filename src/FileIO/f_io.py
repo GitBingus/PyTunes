@@ -6,6 +6,8 @@ DEFAULT_SETTINGS = {
     "sname": "",
     "theme": "Dark",
     "cacheLoc": "cache/.cache",
+    "loop": -1,
+    "shuffle": False,
     "font": {
         "font-family": "Helvetica",
         "font-size": 14
