@@ -26,7 +26,7 @@ from difflib import SequenceMatcher
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from tkinter import ttk
-from typing import Any, Tuple
+from typing import Any, Tuple, Callable
 from urllib.parse import urlparse
 from mutagen import File as MutagenFile
 from datetime import datetime as dt

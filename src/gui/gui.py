@@ -436,6 +436,27 @@ class tlw(ctk.CTkToplevel):
         self.attributes("-topmost", True)
 
 
+class GUIError(Exception):
+    """Custom exception for GUI-related errors."""
+    pass
+
+
+class ShowError(GUIError):
+    """Raised when an error needs to be displayed in the GUI."""
+    def __init__(self, master, message: str):
+        super().__init__(master, message)
+        self.message = message
+        self.master = master
+
+        self.tlw = tlw(master, geometry="400x400", fg_color=("gray90", "gray14"))
+        self.tlw.title("Error")
+        self.tlw.focus_set()
+        self.tlw.grab_set()
+        self.tlw.transient(master)
+
+        ctk.CTkLabel(self.tlw, text=message, font=(master.font_family, 14), wraplength=380).pack(pady=30)
+        ctk.CTkButton(self.tlw, text="OK", command=self.tlw.destroy).pack(pady=10)
+
 class Setup:
     """First-run setup, drawn inside the app's main panel."""
 
@@ -1305,6 +1326,146 @@ class App(ctk.CTk):
             f"{rating}/5" if rating is not None
             else f"Removed rating for {self.songs[song_id]['name']}"
         )
+
+    def redownload_song(self, song_id: str):
+        if song_id not in self.songs:
+            return
+
+        song = self.songs[song_id]
+
+        self.tlw_redl = ctk.CTkToplevel(self)
+        self.tlw_redl.title(f"Redownload {song['name']}")
+        self.tlw_redl.geometry("400x300")
+        self.tlw_redl.resizable(False, False)
+        self.tlw_redl.grab_set()
+        self.tlw_redl.transient(self)
+        self.tlw_redl.focus_force()
+
+        ctk.CTkLabel(
+            self.tlw_redl,
+            text=f"Redownload {song['name']} - {song['artist']}",
+            font=(self.font_family, 24),
+            wraplength=350
+        ).pack(pady=20)
+
+        ctk.CTkLabel(
+            self.tlw_redl,
+            text="Enter YouTube link to redownload the song, or leave blank to use the original link.",
+            font=(self.font_family, 14),
+            wraplength=350
+        ).pack(pady=10)
+
+        link_entry = ctk.CTkEntry(
+            self.tlw_redl,
+            placeholder_text="Enter YouTube link here",
+            width=300
+        )
+        link_entry.pack(pady=10)
+
+        go_B = ctk.CTkButton(
+            self.tlw_redl,
+            text="Redownload",
+            command=lambda: self._redownload_song(song_id, link_entry.get().strip())
+        )
+        go_B.pack(pady=10)
+
+    def _redownload_song(self, song_id: str, link: str):
+        if song_id not in self.songs:
+            return
+
+        song = self.songs[song_id]
+
+        def redownload(on_finished: Callable):
+            """
+            Redownloads song using link provided
+            """
+
+            folder_path = Path("downloads")
+            folder_path.mkdir(parents=True, exist_ok=True)
+
+            filename = yt_dlp.utils.sanitize_filename(
+                str(song_id)
+            )
+
+            base_opts = {
+                "outtmpl": str(folder_path / f"{filename}.%(ext)s"),
+                "format": "bestaudio/best",
+                "noplaylist": True,
+        
+                "quiet": True,
+                "no_warnings": True,
+        
+                "socket_timeout": 20,
+                "retries": 5,
+                "extractor_retries": 3,
+                "fragment_retries": 5,
+                "file_access_retries": 3,
+                "throttledratelimit": 100 * 1024,
+        
+                "postprocessors": [{
+                    "key": "FFmpegExtractAudio",
+                    "preferredcodec": "mp3",
+                    "preferredquality": "320",
+                }],
+            }
+
+            last_error = None
+            
+            
+            for label, extra in sound._cookie_attempts():
+                if label == "cookies.txt":
+                    lg.info(f"Using {label}")
+        
+                else:
+                    lg.warning(f"Using {label}")
+        
+                    
+                try:
+                    with yt_dlp.YoutubeDL({**base_opts, **extra}) as ydl:
+                        ydl.download([link])
+    
+                        break
+        
+                except yt_dlp.utils.YoutubeDLError as e:
+                    last_error = e
+                    lg.warning(f"Download with {label} failed: {e}")
+
+                    raise ShowError(
+                        self,
+                        message=f"Download failed. Reason: {e}"
+                    )
+        
+            else:
+                raise last_error
+        
+            return on_finished()
+
+        if link:
+            self.tlw_redl.destroy()
+
+            def on_finished(failed: list[dict] | None = None):
+                self.tlw = tlw(self, "200x200")
+
+                if failed:
+                    ctk.CTkLabel(self.tlw,
+                        text=f"Failed to redownload {failed[0]['title']} - {failed[0]['artist']}"
+                    ).pack()
+
+                    ctk.CTkButton(self.tlw, text="OK", command=self.tlw.destroy)
+                    return
+
+                ctk.CTkLabel(self.tlw,
+                    text=f"Successfully redownloaded {song['name']} - {song['artist']}"
+                ).pack()
+
+                ctk.CTkButton(self.tlw, text="OK", command=self.tlw.destroy)
+
+            redownload(on_finished=on_finished)
+            return
+
+        else:
+            # fallback to default url
+            ...
 
     def add_song_to_playlist(self, song_id, playlist_name):
         if playlist_name not in self.playlists:
@@ -2697,6 +2858,11 @@ class Library(ctk.CTkFrame):
             )
         )
 
+        self.song_menu.add_command(
+            label="Redownload",
+            command=lambda: self.app.redownload_song(self.context_song_id)
+        )
+
         playlists = self.app.playlists
 
         self.song_menu.add_playlist_selector(
@@ -3622,4 +3788,12 @@ class RightSidebar(ctk.CTkFrame):
 
 def run():
     gui = App()
-    gui.mainloop()
+    try:
+        gui.mainloop()
+
+    except Exception as e:
+        lg.exception("An error occurred in the GUI:")
+        ShowError(
+            gui,
+            message=str(e),
+        )
