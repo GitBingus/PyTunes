@@ -287,7 +287,11 @@ class CTkMenu(ctk.CTkFrame):
         self._update_size()
 
         width = self.MENU_WIDTH
-        height = self.menu_height
+        parent = self.master
+        window_top = parent.winfo_rooty()
+        window_bottom = window_top + parent.winfo_height()
+        available_height = max(0, window_bottom - window_top)
+        height = min(self.menu_height, available_height)
 
         # Set outer frame dimensions
         self.configure(
@@ -295,17 +299,17 @@ class CTkMenu(ctk.CTkFrame):
             height=height
         )
 
-        parent = self.master
-
         x = x_root - parent.winfo_rootx()
-        y = y_root - parent.winfo_rooty()
+        y = y_root - window_top
 
-        # Keep inside screen boundaries
+        # Keep inside horizontal screen boundaries
         if x_root + width > self.winfo_screenwidth():
             x -= x_root + width - self.winfo_screenwidth()
 
-        if y_root + height > self.winfo_screenheight():
-            y -= y_root + height - self.winfo_screenheight()
+        if y_root + height > window_bottom:
+            y -= height
+
+        y = min(max(y, 0), available_height - height)
 
         self.place(x=x, y=y)
         self.lift()
