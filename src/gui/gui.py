@@ -2235,7 +2235,9 @@ class App(ctk.CTk):
         io.Write().write(data)
 
         self.playlists = playlists
+        self.left.playlists_data = playlists
         self.left.refresh_playlists()
+        self.newPLWindow.destroy()
 
 
     def open_playlist(self, playlist_name):
