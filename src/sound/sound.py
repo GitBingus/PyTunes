@@ -17,7 +17,7 @@ AUDIO_TYPES = {
 MASTER_VOLUME = 1 / 3
 
 BROWSERS = ("firefox", ) # chrome does not work on Windows
-COOKIE_FILE = Path("cookies.txt")
+COOKIE_FILE = Path(__file__).resolve().parents[2] / "cookies.txt"
 
 def _cookie_attempts():
     """Cookie options to try in order, ending with no cookies at all."""
@@ -267,6 +267,9 @@ def download(
             "preferredcodec": "mp3",
             "preferredquality": "320",
         }],
+         "postprocessor_args": {
+            "ExtractAudio": ["-af", "loudnorm=I=-16:TP=-1.5:LRA=11"],
+        },
     }
 
     last_error = None
