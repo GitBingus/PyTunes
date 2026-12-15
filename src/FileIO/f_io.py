@@ -1,6 +1,10 @@
-from . import *
+import json
+from pathlib import Path
+from typing import Any
 
 SETTINGS_PATH = Path(__file__).resolve().parents[2] / "settings.json"
+ENABLE_SETTINGS_ENCRYPTION = False
+
 DEFAULT_SETTINGS = {
     "fname": "",
     "sname": "",
@@ -23,7 +27,11 @@ TMP_FILE = Path(__file__).resolve().parents[2] / ".tmp"
 SERVICE = "PyTunes"
 USERNAME = "file-encryption-key-v1"
 
+
 def get_or_create_key() -> bytes:
+    import keyring
+    from cryptography.fernet import Fernet
+
     saved_key = keyring.get_password(SERVICE, USERNAME)
 
     if saved_key is None:
@@ -32,12 +40,14 @@ def get_or_create_key() -> bytes:
 
     key = saved_key.encode("ascii")
     Fernet(key)  # validate the key before returning it
-    
+
     return key
 
 
-cipher = Fernet(get_or_create_key())
-encodedDefaults = f"{DEFAULT_SETTINGS}".encode("UTF-8")
+def _get_cipher():
+    from cryptography.fernet import Fernet
+
+    return Fernet(get_or_create_key())
 
 
 class Handler:
@@ -53,17 +63,23 @@ class Read(Handler):
             Write().write(DEFAULT_SETTINGS)
             return DEFAULT_SETTINGS.copy()
 
-        try:
-            plaintext = cipher.decrypt(raw)
-        except InvalidToken:
-            # Migration path for existing plaintext JSON.
-            plaintext = raw
+        plaintext = raw
+        if ENABLE_SETTINGS_ENCRYPTION:
+            from cryptography.fernet import InvalidToken
+
+            try:
+                plaintext = _get_cipher().decrypt(raw)
+            except InvalidToken:
+                # Preserve compatibility with settings saved before encryption.
+                plaintext = raw
 
         try:
             data = json.loads(plaintext.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            # Do not replace the file when decryption/parsing fails.
-            raise ValueError(f"Settings file is unreadable: {self.filename}") from exc
+            raise ValueError(
+                f"Settings file is unreadable: {self.filename}. "
+                "If it is encrypted, enable ENABLE_SETTINGS_ENCRYPTION to read it."
+            ) from exc
 
         return data
 
@@ -71,10 +87,13 @@ class Read(Handler):
 class Write(Handler):
     def write(self, data: Any) -> bool:
         plaintext = json.dumps(data, ensure_ascii=False).encode("utf-8")
-        encrypted = cipher.encrypt(plaintext)
+        if ENABLE_SETTINGS_ENCRYPTION:
+            output = _get_cipher().encrypt(plaintext)
+        else:
+            output = plaintext
 
         temp_file = Path(str(self.filename) + ".tmp")
-        temp_file.write_bytes(encrypted)
+        temp_file.write_bytes(output)
         temp_file.replace(self.filename)
 
         return True
