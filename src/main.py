@@ -17,7 +17,7 @@ def run():
 
         if not file: # sets default 
             logger.debug("Settings file empty, generating defaults")
-            writeHandler.setDefaults()
+            writeHandler.write({})
 
         settings: dict[str, Any] = readHandler.read()
 

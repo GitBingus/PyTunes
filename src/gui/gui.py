@@ -1,3 +1,4 @@
+
 from . import *
 
 load_dotenv()
@@ -702,11 +703,6 @@ class Setup:
 
             songs = data.get("songs") or {}
 
-            next_id = max(
-                (int(k) for k in songs if k.isdigit()),
-                default=999
-            ) + 1
-
             pending = list(self.finalsongs.values())
             total = len(pending)
             completed = 0
@@ -862,9 +858,7 @@ class Setup:
 
     def _finish_app(self):
         self.app.import_progress.configure(text="")
-        self.app.import_progress.destroy()  # remove the progress label from the bottom of the window
         self.panel.show_songs(self.app.songs)
-
 
     # validation
 
@@ -885,10 +879,13 @@ class Setup:
         return None
 
     @staticmethod
-    def _check_link(link: str) -> str | None:
+    def _check_link(link: str, netloc: str | None=None) -> str | None:
         """Return an error message, or None if the link is an Apple Music playlist."""
         if not link:
             return "https://music.apple.com/gb/playlist/bangers-and-mash/pl.u-b3b8Rx9cKzmPa19" # CHANGE 
+
+        if not netloc:
+            netloc = "music.apple.com" # default to Apple Music if not specified
 
         try:
             url = urlparse(link)
@@ -897,9 +894,9 @@ class Setup:
 
         if url.scheme != "https":
             return "Link must start with https://"
-        if url.netloc != "music.apple.com":
-            return "Only Apple Music links are supported here"
-        if not re.fullmatch(r"/[a-z]{2}/playlist/(?:[^/]+/)?pl\.[A-Za-z0-9.\-]+/?", url.path):
+        if url.netloc != netloc:
+            return f"Only {netloc} links are supported here"
+        if netloc == "music.apple.com" and not re.fullmatch(r"/[a-z]{2}/playlist/(?:[^/]+/)?pl\.[A-Za-z0-9.\-]+/?", url.path):
             return "That isn't a playlist link"
         return None
 
@@ -961,8 +958,6 @@ class App(ctk.CTk):
     def __init__(self):
         super().__init__()
 
-        self.minsize(910, 520)
-
         self.selected_song_id = None
         self.current_song_id = None
 
@@ -991,6 +986,7 @@ class App(ctk.CTk):
         TEXT_COLOUR = "#FFFFFF" if self.theme.lower() == "dark" else "#000000"
 
         ctk.set_appearance_mode(self.theme.lower())
+        self.minsize(300, 300)
         self.title("PyTunes")
         self.geometry(f"{(w // 2)}x{(h // 2)}")
 
@@ -1071,9 +1067,6 @@ class App(ctk.CTk):
 
         self.dt_label = ctk.CTkLabel(self.left_panel, text="")
         self.dt_label.grid(row=2, column=0, sticky="w", padx=10, pady=(0, 5))
-
-        self.size_label = ctk.CTkLabel(self.left_panel, text="")
-        self.size_label.grid(row=3, column=0, sticky="w", padx=10, pady=(0, 5))
 
         self.main = MainPanel(self)
         self.main.grid(row=1, column=1, sticky="nsew", padx=5, pady=5)
@@ -1225,7 +1218,6 @@ class App(ctk.CTk):
             add="+"
         )
 
-
     
     def _forget_song_tree(self, tree: ttk.Treeview):
         if tree in self.song_trees:
@@ -1373,11 +1365,21 @@ class App(ctk.CTk):
         )
         go_B.pack(pady=10)
 
-    def _redownload_song(self, song_id: str, link: str):
-        if song_id not in self.songs:
+    def _redownload_song(self, song_id: str|None, link: str, song_isNew=False):
+        if song_id is None:
+            numeric_ids = [
+                int(str(key)) for key in self.songs
+                if str(key).isdigit()
+            ]
+            song_id = str(max(numeric_ids, default=999) + 1)
+        else:
+            song_id = str(song_id)
+
+        if not song_isNew and song_id not in self.songs:
             return
 
-        song = self.songs[song_id]
+        song = None if song_isNew else self.songs[song_id]
+        self.info = None
 
         def redownload(on_finished: Callable):
             """
@@ -1415,29 +1417,22 @@ class App(ctk.CTk):
 
             last_error = None
             
-            
             for label, extra in sound._cookie_attempts():
                 if label == "cookies.txt":
                     lg.info(f"Using {label}")
         
                 else:
                     lg.warning(f"Using {label}")
-        
                     
                 try:
                     with yt_dlp.YoutubeDL({**base_opts, **extra}) as ydl:
-                        ydl.download([link])
+                        self.info = ydl.extract_info(link, download=True)
     
                         break
         
                 except yt_dlp.utils.YoutubeDLError as e:
                     last_error = e
                     lg.warning(f"Download with {label} failed: {e}")
-
-                    raise ShowError(
-                        self,
-                        message=f"Download failed. Reason: {e}"
-                    )
         
             else:
                 raise last_error
@@ -1445,7 +1440,11 @@ class App(ctk.CTk):
             return on_finished()
 
         if link:
-            self.tlw_redl.destroy()
+            try:
+                self.tlw_redl.destroy()
+
+            except AttributeError:
+                pass
 
             def on_finished(failed: list[dict] | None = None):
                 self.tlw = tlw(self, "200x200")
@@ -1458,11 +1457,60 @@ class App(ctk.CTk):
                     ctk.CTkButton(self.tlw, text="OK", command=self.tlw.destroy)
                     return
 
-                ctk.CTkLabel(self.tlw,
-                    text=f"Successfully redownloaded {song['name']} - {song['artist']}"
-                ).pack()
+                if not song_isNew:
+                    ctk.CTkLabel(self.tlw,
+                        text=f"Successfully redownloaded {song['name']} - {song['artist']}"
+                    ).pack()
 
-                ctk.CTkButton(self.tlw, text="OK", command=self.tlw.destroy)
+                    ctk.CTkButton(self.tlw, text="OK", command=self.tlw.destroy)
+
+                else:
+                    ctk.CTkLabel(self.tlw,
+                        text=f"Successfully downloaded!"
+                    ).pack()
+
+                    info = self.info
+                    name = info.get("track") or info.get("title")
+                    artist = (
+                        info.get("artist") or info.get("album_artist")
+                        or info.get("creator") or info.get("uploader") or "Unknown"
+                    )
+
+                    itunes = sound.GetAudioMetadata()
+                    metadata = itunes.search_song(name=name, artist=artist, song_id=str(song_id))
+
+                    currentDt = dt.today()
+            
+                    dateAdded = currentDt.date()
+                    timeAdded = currentDt.time()
+
+                    loc = get_system_locale()
+
+                    parsed_dt = (
+                        f"{bd.format_date(dateAdded, locale=loc)}|"
+                        f"{timeAdded.strftime('%X')}"
+                    )
+
+                    song = {
+                        "name": name,
+                        "artist": artist,
+                        "album": info.get("album") or metadata.get("album"),
+                        "coverImg": info.get("thumbnail") or metadata.get("coverImg"),
+                        "rating": None,
+                        "totalplays": 0,
+                        "likedplays": 0,
+                        "added": parsed_dt,
+                        "genre": info.get("genre") or metadata.get("genre"),
+                        "duration_ms": metadata.get("duration_ms")
+                                    or int(info["duration"] * 1000)
+                                    if info.get("duration") else None,
+                    }
+
+                    self.songs[str(song_id)] = song
+                    self.save_library()
+
+                    ctk.CTkButton(self.tlw, text="OK", command=self.tlw.destroy)
+                
 
             redownload(on_finished=on_finished)
             return
@@ -1828,7 +1876,6 @@ class App(ctk.CTk):
         self._check_track_end()
         self.fps_label.configure(text=f"FPS: {1 / dt if dt > 0 else 0:.1f}")
         self.dt_label.configure(text=f"{datetime.now().strftime('%X')}\n{datetime.now().strftime('%d/%m/%Y')}")
-        self.size_label.configure(text=f"Window size: {self.winfo_width()}x{self.winfo_height()}")
 
         self.left.update_frame(dt)
         self.main.update_frame(dt)
@@ -1909,6 +1956,71 @@ class App(ctk.CTk):
         self.create_playlist_button.grid(row=2, column=0, columnspan=2, pady=10)
 
         self.newPLWindow.wait_window()  # Wait until the window is closed
+
+
+    def add_song(self):
+        self.newSongWindow = ctk.CTkToplevel(self)
+        self.newSongWindow.title("New Song")
+
+        self.newSongWindow.geometry("600x500")
+
+        self.newSongWindow.resizable(False, False)
+
+        self.newSongWindow.grab_set()  # Make the window modal
+        self.newSongWindow.transient(self)  # Keep it on top of the main window
+        self.newSongWindow.focus_force()  # Force focus on the new window
+
+        ctk.CTkLabel(
+            self.newSongWindow,
+            text="New Song",
+            font=(self.font_family, 36)
+        ).grid(row=0, column=0, columnspan=2, pady=(20, 10))
+
+        self.song_name_entry = ctk.CTkEntry(
+            self.newSongWindow,
+            width=400,
+            placeholder_text="Enter song url from YouTube...",
+            font=(self.font_family, 16)
+        )
+        self.song_name_entry.grid(row=1, column=0, columnspan=2, pady=10, padx=20)
+
+        self.create_song_button = ctk.CTkButton(
+            self.newSongWindow,
+            text="Download Song",
+            command=self._add_song
+        )
+        self.create_song_button.grid(row=2, column=0, columnspan=2, pady=10)
+
+        self.progress_label = ctk.CTkLabel(
+            self.newSongWindow,
+            text="Press Download Song to start downloading the song.",
+            font=(self.font_family, 12)
+        )
+        self.progress_label.grid(row=3, column=0, columnspan=2, pady=10)
+
+        self.wait_window(self.newSongWindow)  # Wait until the window is closed
+        self.newSongWindow.destroy()  # Destroy the window
+
+
+    def _add_song(self):
+        song_url = self.song_name_entry.get().strip()
+        s = Setup(self)
+
+        if not song_url:
+            lg.debug("No song URL provided.")
+            return
+
+        if _:=s._check_link(song_url, "www.youtube.com"): # returns not None if the link is invalid
+            lg.debug(f"Invalid song URL: {song_url} -- {_}")
+            return
+
+        lg.debug(f"Valid song URL: {song_url}")
+
+        self.progress_label.configure(
+            text="Link is valid. Downloading..."
+        )
+
+        self._redownload_song(song_id=None, link=song_url, song_isNew=True)
 
 
     def _create_playlist(self):
@@ -2146,7 +2258,7 @@ class App(ctk.CTk):
 
 
 class MusicControl(ctk.CTkFrame):
-    TOOLBAR_TEXT_GAP = 12   # px kept clear each side for the loop/volume controls
+    TOOLBAR_TEXT_GAP = 12
     master_volume = 1 / 3
 
     def __init__(self, master, *args, **kwargs):
@@ -2223,13 +2335,16 @@ class MusicControl(ctk.CTkFrame):
 
         if getattr(self, "_last_wrap", None) == limit:
             self.toolbar_song_info_frame.place_configure(
-                relx=0, x=int(text_center)
+                relx=0,
+                x=int(text_center)
             )
             return
         self._last_wrap = limit
 
         self.toolbar_song_info_frame.place_configure(
-            relx=0, x=int(text_center), width=limit
+            relx=0,
+            x=int(text_center),
+            width=limit
         )
         self.song_name_label.configure(width=limit, wraplength=limit)
         self.artist_label.configure(width=limit, wraplength=limit)
@@ -2456,7 +2571,7 @@ class MusicControl(ctk.CTkFrame):
             song_info_frame,
             fg_color="transparent"
         )
-        song_text_frame.pack()
+        song_text_frame.pack(fill="x", expand=True)
 
         name_label = ctk.CTkLabel(
             song_text_frame,
@@ -2465,7 +2580,7 @@ class MusicControl(ctk.CTkFrame):
             anchor="center",
             justify="center"
         )
-        name_label.pack(anchor="center")
+        name_label.pack(fill="x")
 
         artist_label = ctk.CTkLabel(
             song_text_frame,
@@ -2474,7 +2589,7 @@ class MusicControl(ctk.CTkFrame):
             anchor="center",
             justify="center"
         )
-        artist_label.pack(anchor="center")
+        artist_label.pack(fill="x")
 
         return name_label, artist_label
 
@@ -3483,7 +3598,7 @@ class LeftSidebar(AutoHideScrollableFrame):
         )
         self.playlist_section.grid(row=0, column=0, sticky="ew", padx=5, pady=5)
 
-        library = CollapsibleSection(self, "Library")
+        library = CollapsibleSection(self, "Library", on_add=lambda: app.add_song())
         library.grid(row=1, column=0, sticky="ew", padx=5, pady=5)
 
         for name in plist_fromFile:

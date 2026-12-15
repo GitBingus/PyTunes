@@ -21,7 +21,7 @@ COOKIE_FILE = Path(__file__).resolve().parents[2] / "cookies.txt"
 
 def _cookie_attempts():
     """Cookie options to try in order, ending with no cookies at all."""
-    if COOKIE_FILE.exists():
+    if COOKIE_FILE.is_file():
         yield "cookies.txt", {"cookiefile": str(COOKIE_FILE)}
     for browser in BROWSERS:
         yield browser, {"cookiesfrombrowser": (browser,)}
