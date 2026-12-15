@@ -1570,105 +1570,145 @@ class App(ctk.CTk):
             ...
 
     def edit_song_metadata(self, song_id: str):
+        song_id = str(song_id)
+        if song_id not in self.songs:
+            lg.warning(f"Cannot edit metadata: song ID {song_id} not found")
+            return
+
         song = self.songs[song_id]
-        
+
         self.tlw_editSong = ctk.CTkToplevel(self)
         self.tlw_editSong.title(f"Edit metadata for {song['name']}")
-        self.tlw_editSong.geometry("400x300")
+        self.tlw_editSong.geometry("520x600")
         self.tlw_editSong.resizable(False, False)
-        self.tlw_editSong.grab_set()
         self.tlw_editSong.transient(self)
-        self.tlw_editSong.focus_force()
-
-        # set up scrollable frame
+        self.tlw_editSong.grab_set()
+        self.tlw_editSong.focus_set()
 
         sframe = ctk.CTkScrollableFrame(
             self.tlw_editSong,
-            width=400,
-            height=300
+            width=500,
+            height=580
         )
         sframe.pack(fill="both", expand=True)
 
         ctk.CTkLabel(
             sframe,
             text=f"Edit metadata for {song['name']} - {song['artist']}",
-            font=(self.font_family, 24),
-            wraplength=350
-        ).pack(pady=20)
+            font=(self.font_family, 22),
+            wraplength=450
+        ).pack(pady=(16, 8))
 
         ctk.CTkLabel(
             sframe,
             text="Leave blank to keep current value:",
             font=(self.font_family, 14),
-            wraplength=350
-        ).pack(pady=10)
+            wraplength=450
+        ).pack(pady=(0, 12))
 
-        ctk.CTkEntry(
-            sframe,
-            placeholder_text="Enter new song name",
-            width=300,
-            textvariable=ctk.StringVar(value=song["name"])
-        ).pack(pady=10)
+        self.tlw_editSong.metadata_vars = {}
+        self.tlw_editSong.metadata_entries = {}
+        metadata_fields = (
+            ("name", "Enter new song name"),
+            ("artist", "Enter new artist name"),
+            ("album", "Enter new album name"),
+            ("genre", "Enter new genre"),
+            ("coverImg", "Enter new cover image URL"),
+        )
+        for field, placeholder in metadata_fields:
+            variable = ctk.StringVar(master=self.tlw_editSong, value="")
+            entry = ctk.CTkEntry(
+                sframe,
+                placeholder_text=placeholder,
+                width=420,
+                textvariable=variable
+            )
+            entry.pack(pady=8)
+            self.tlw_editSong.metadata_vars[field] = variable
+            self.tlw_editSong.metadata_entries[field] = entry
 
-        ctk.CTkEntry(
+        self.tlw_editSong.metadata_status = ctk.CTkLabel(
             sframe,
-            placeholder_text="Enter new artist name",
-            width=300,
-            textvariable=ctk.StringVar(value=song["artist"])
-        ).pack(pady=10)
-
-        ctk.CTkEntry(
-            sframe,
-            placeholder_text="Enter new album name",
-            width=300,
-            textvariable=ctk.StringVar(value=song.get("album") or "")
-        ).pack(pady=10)
-
-        ctk.CTkEntry(
-            sframe,
-            placeholder_text="Enter new genre",
-            width=300,
-            textvariable=ctk.StringVar(value=song.get("genre") or "")
-        ).pack(pady=10)
-
-        ctk.CTkEntry(
-            sframe,
-            placeholder_text="Enter new cover image URL",
-            width=300,
-            textvariable=ctk.StringVar(value=str(song.get("coverImg") or ""))
-        ).pack(pady=10)
+            text="",
+            font=(self.font_family, 12),
+            wraplength=450
+        )
+        self.tlw_editSong.metadata_status.pack(pady=(4, 8))
 
         ctk.CTkButton(
             sframe,
             text="Save changes",
             command=lambda: self._save_song_metadata(song_id)
-        ).pack(pady=10)
+        ).pack(pady=(4, 16))
 
     def _save_song_metadata(self, song_id: str):
+        song_id = str(song_id)
+        if song_id not in self.songs:
+            lg.warning(f"Cannot save metadata: song ID {song_id} not found")
+            return False
+
+        dialog = getattr(self, "tlw_editSong", None)
+        if dialog is None or not dialog.winfo_exists():
+            return False
+
         song = self.songs[song_id]
+        updates = {}
+        for field, variable in dialog.metadata_vars.items():
+            value = variable.get().strip()
+            if value:
+                updates[field] = value
 
-        entries = self.tlw_editSong.winfo_children()
-        new_name = entries[2].get().strip()
-        new_artist = entries[3].get().strip()
-        new_album = entries[4].get().strip()
-        new_genre = entries[5].get().strip()
-        new_coverImg = entries[6].get().strip()
+        missing = object()
+        previous_values = {
+            field: song.get(field, missing)
+            for field in updates
+        }
+        cover_changed = (
+            "coverImg" in updates
+            and previous_values["coverImg"] != updates["coverImg"]
+        )
+        song.update(updates)
 
-        if new_name:
-            song["name"] = new_name
-        if new_artist:
-            song["artist"] = new_artist
-        if new_album:
-            song["album"] = new_album
-        if new_genre:
-            song["genre"] = new_genre
-        if new_coverImg:
-            song["coverImg"] = new_coverImg
+        try:
+            self.save_library()
+        except Exception as error:
+            for field, previous_value in previous_values.items():
+                if previous_value is missing:
+                    song.pop(field, None)
+                else:
+                    song[field] = previous_value
+            dialog.metadata_status.configure(
+                text=f"Could not save metadata: {error}"
+            )
+            lg.error(f"Failed to save metadata for song {song_id}: {error}")
+            return False
 
-        self.save_library()
         self.update_song_trees(song_id)
 
-        self.tlw_editSong.destroy()
+        if cover_changed:
+            _thumb_cache.pop(song_id, None)
+            for tree in self.song_trees:
+                if not tree.exists(song_id):
+                    continue
+
+                playlist = tree.master
+                images = getattr(playlist, "_images", None)
+                pool = getattr(playlist, "_pool", None)
+                fetch_thumbnail = getattr(playlist, "_fetch", None)
+                if images is None or pool is None or fetch_thumbnail is None:
+                    continue
+
+                images.pop(song_id, None)
+                tree.item(song_id, image=playlist._placeholder)
+                cover_url = song.get("coverImg")
+                if cover_url:
+                    pool.submit(fetch_thumbnail, song_id, cover_url)
+
+        if getattr(self, "current_song_id", None) == song_id:
+            self.music_control.update_song_info(song_id)
+
+        dialog.destroy()
+        return True
 
     def add_song_to_playlist(self, song_id, playlist_name):
         if playlist_name not in self.playlists:
