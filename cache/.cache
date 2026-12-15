@@ -396,10 +396,10 @@
         "duration_ms": 429736
     },
     "1066": {
-        "album": null,
-        "coverImg": null,
-        "genre": null,
-        "duration_ms": null
+        "album": "Stomper of a tune",
+        "coverImg": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTCtSXzYUIKjIGeHX560i5y0MI4gTkXGIkqMtI_Nqmp4A&s=10",
+        "genre": "Happy Hardcore",
+        "duration_ms": 332000
     },
     "1067": {
         "album": "Esperanza",

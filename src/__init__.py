@@ -21,6 +21,10 @@ import tkinter as tk
 import tkinter.font as tkfont
 import babel.dates as bd
 
+from cryptography.fernet import Fernet, InvalidToken
+import hashlib
+import keyring
+
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from difflib import SequenceMatcher
 from email.utils import parsedate_to_datetime

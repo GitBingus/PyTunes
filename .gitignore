@@ -230,3 +230,6 @@ src/.cache
 UI_Design.png
 cookies.txt
 test.py
+bool
+*.tmp
+*.temp
