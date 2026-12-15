@@ -86,7 +86,7 @@ class Read(Handler):
 
 class Write(Handler):
     def write(self, data: Any) -> bool:
-        plaintext = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        plaintext = json.dumps(data, ensure_ascii=False, indent=4).encode("utf-8")
         if ENABLE_SETTINGS_ENCRYPTION:
             output = _get_cipher().encrypt(plaintext)
         else:
