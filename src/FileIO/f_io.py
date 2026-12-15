@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Any
 
 SETTINGS_PATH = Path(__file__).resolve().parents[2] / "settings.json"
-ENABLE_SETTINGS_ENCRYPTION = False
+ENABLE_SETTINGS_ENCRYPTION = True  # Set to False to disable encryption of settings file
 
 DEFAULT_SETTINGS = {
     "fname": "",
