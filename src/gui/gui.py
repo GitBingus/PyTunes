@@ -961,6 +961,8 @@ class App(ctk.CTk):
     def __init__(self):
         super().__init__()
 
+        self.minsize(910, 520)
+
         self.selected_song_id = None
         self.current_song_id = None
 
@@ -989,7 +991,6 @@ class App(ctk.CTk):
         TEXT_COLOUR = "#FFFFFF" if self.theme.lower() == "dark" else "#000000"
 
         ctk.set_appearance_mode(self.theme.lower())
-        self.minsize(300, 300)
         self.title("PyTunes")
         self.geometry(f"{(w // 2)}x{(h // 2)}")
 
@@ -1070,6 +1071,9 @@ class App(ctk.CTk):
 
         self.dt_label = ctk.CTkLabel(self.left_panel, text="")
         self.dt_label.grid(row=2, column=0, sticky="w", padx=10, pady=(0, 5))
+
+        self.size_label = ctk.CTkLabel(self.left_panel, text="")
+        self.size_label.grid(row=3, column=0, sticky="w", padx=10, pady=(0, 5))
 
         self.main = MainPanel(self)
         self.main.grid(row=1, column=1, sticky="nsew", padx=5, pady=5)
@@ -1824,6 +1828,7 @@ class App(ctk.CTk):
         self._check_track_end()
         self.fps_label.configure(text=f"FPS: {1 / dt if dt > 0 else 0:.1f}")
         self.dt_label.configure(text=f"{datetime.now().strftime('%X')}\n{datetime.now().strftime('%d/%m/%Y')}")
+        self.size_label.configure(text=f"Window size: {self.winfo_width()}x{self.winfo_height()}")
 
         self.left.update_frame(dt)
         self.main.update_frame(dt)
@@ -2141,7 +2146,7 @@ class App(ctk.CTk):
 
 
 class MusicControl(ctk.CTkFrame):
-    TOOLBAR_SIDE_RESERVE = 300   # px kept clear each side for the loop/volume controls
+    TOOLBAR_TEXT_GAP = 12   # px kept clear each side for the loop/volume controls
     master_volume = 1 / 3
 
     def __init__(self, master, *args, **kwargs):
@@ -2197,15 +2202,37 @@ class MusicControl(ctk.CTkFrame):
 
 
     def _fit_toolbar_text(self, event=None):
-        width = self.app.toolbar.winfo_width()
-        limit = max(150, width - 2 * self.TOOLBAR_SIDE_RESERVE)
+        toolbar_width = self.app.toolbar.winfo_width()
+        if toolbar_width <= 1:
+            return
+
+        center = toolbar_width / 2
+        controls_left = self.shuffle_button.winfo_x()
+        left_edge = self.TOOLBAR_TEXT_GAP
+        right_edge = min(
+            toolbar_width - self.TOOLBAR_TEXT_GAP,
+            controls_left - self.TOOLBAR_TEXT_GAP
+        )
+        available_width = max(1, int(right_edge - left_edge))
+        right_space = controls_left - center - self.TOOLBAR_TEXT_GAP
+        limit = min(available_width, max(150, int(2 * right_space)))
+        text_center = min(
+            max(center, left_edge + limit / 2),
+            right_edge - limit / 2
+        )
 
         if getattr(self, "_last_wrap", None) == limit:
+            self.toolbar_song_info_frame.place_configure(
+                relx=0, x=int(text_center)
+            )
             return
         self._last_wrap = limit
 
-        self.song_name_label.configure(wraplength=limit)
-        self.artist_label.configure(wraplength=limit)
+        self.toolbar_song_info_frame.place_configure(
+            relx=0, x=int(text_center), width=limit
+        )
+        self.song_name_label.configure(width=limit, wraplength=limit)
+        self.artist_label.configure(width=limit, wraplength=limit)
 
 
     def set_volume(self, value):
@@ -2412,6 +2439,7 @@ class MusicControl(ctk.CTkFrame):
         )
 
         if prefix == "toolbar":
+            self.toolbar_song_info_frame = song_info_frame
             song_info_frame.place(
                 relx=0.5,
                 rely=0.5,
