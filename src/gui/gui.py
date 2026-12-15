@@ -1569,6 +1569,107 @@ class App(ctk.CTk):
             # fallback to default url
             ...
 
+    def edit_song_metadata(self, song_id: str):
+        song = self.songs[song_id]
+        
+        self.tlw_editSong = ctk.CTkToplevel(self)
+        self.tlw_editSong.title(f"Edit metadata for {song['name']}")
+        self.tlw_editSong.geometry("400x300")
+        self.tlw_editSong.resizable(False, False)
+        self.tlw_editSong.grab_set()
+        self.tlw_editSong.transient(self)
+        self.tlw_editSong.focus_force()
+
+        # set up scrollable frame
+
+        sframe = ctk.CTkScrollableFrame(
+            self.tlw_editSong,
+            width=400,
+            height=300
+        )
+        sframe.pack(fill="both", expand=True)
+
+        ctk.CTkLabel(
+            sframe,
+            text=f"Edit metadata for {song['name']} - {song['artist']}",
+            font=(self.font_family, 24),
+            wraplength=350
+        ).pack(pady=20)
+
+        ctk.CTkLabel(
+            sframe,
+            text="Leave blank to keep current value:",
+            font=(self.font_family, 14),
+            wraplength=350
+        ).pack(pady=10)
+
+        ctk.CTkEntry(
+            sframe,
+            placeholder_text="Enter new song name",
+            width=300,
+            textvariable=ctk.StringVar(value=song["name"])
+        ).pack(pady=10)
+
+        ctk.CTkEntry(
+            sframe,
+            placeholder_text="Enter new artist name",
+            width=300,
+            textvariable=ctk.StringVar(value=song["artist"])
+        ).pack(pady=10)
+
+        ctk.CTkEntry(
+            sframe,
+            placeholder_text="Enter new album name",
+            width=300,
+            textvariable=ctk.StringVar(value=song.get("album") or "")
+        ).pack(pady=10)
+
+        ctk.CTkEntry(
+            sframe,
+            placeholder_text="Enter new genre",
+            width=300,
+            textvariable=ctk.StringVar(value=song.get("genre") or "")
+        ).pack(pady=10)
+
+        ctk.CTkEntry(
+            sframe,
+            placeholder_text="Enter new cover image URL",
+            width=300,
+            textvariable=ctk.StringVar(value=str(song.get("coverImg") or ""))
+        ).pack(pady=10)
+
+        ctk.CTkButton(
+            sframe,
+            text="Save changes",
+            command=lambda: self._save_song_metadata(song_id)
+        ).pack(pady=10)
+
+    def _save_song_metadata(self, song_id: str):
+        song = self.songs[song_id]
+
+        entries = self.tlw_editSong.winfo_children()
+        new_name = entries[2].get().strip()
+        new_artist = entries[3].get().strip()
+        new_album = entries[4].get().strip()
+        new_genre = entries[5].get().strip()
+        new_coverImg = entries[6].get().strip()
+
+        if new_name:
+            song["name"] = new_name
+        if new_artist:
+            song["artist"] = new_artist
+        if new_album:
+            song["album"] = new_album
+        if new_genre:
+            song["genre"] = new_genre
+        if new_coverImg:
+            song["coverImg"] = new_coverImg
+
+        self.save_library()
+        self.update_song_trees(song_id)
+
+        self.tlw_editSong.destroy()
+
     def add_song_to_playlist(self, song_id, playlist_name):
         if playlist_name not in self.playlists:
             return
@@ -3058,6 +3159,11 @@ class Library(ctk.CTkFrame):
         self.song_menu.add_command(
             label="Redownload",
             command=lambda: self.app.redownload_song(self.context_song_id)
+        )
+
+        self.song_menu.add_command(
+            label="Edit metadata",
+            command=lambda: self.app.edit_song_metadata(self.context_song_id)
         )
 
         playlists = self.app.playlists
