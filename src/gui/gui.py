@@ -1608,24 +1608,26 @@ class App(ctk.CTk):
 
         self.tlw_editSong.metadata_vars = {}
         self.tlw_editSong.metadata_entries = {}
+
         metadata_fields = (
-            ("name", "Enter new song name"),
-            ("artist", "Enter new artist name"),
-            ("album", "Enter new album name"),
-            ("genre", "Enter new genre"),
-            ("coverImg", "Enter new cover image URL"),
+            ("name", "Enter new song name", song["name"]),
+            ("artist", "Enter new artist name", song["artist"]),
+            ("album", "Enter new album name", song["album"]),
+            ("genre", "Enter new genre", song["genre"]),
+            ("coverImg", "Enter new cover image URL", song["coverImg"]),
         )
-        for field, placeholder in metadata_fields:
+
+        for field, placeholder, current in metadata_fields:
             variable = ctk.StringVar(master=self.tlw_editSong, value="")
             entry = ctk.CTkEntry(
                 sframe,
-                placeholder_text=placeholder,
-                width=420,
-                textvariable=variable
+                placeholder_text=f"{placeholder} (current: {current})",
+                width=420
             )
             entry.pack(pady=8)
-            self.tlw_editSong.metadata_vars[field] = variable
+
             self.tlw_editSong.metadata_entries[field] = entry
+            self.tlw_editSong.metadata_vars[field] = variable
 
         self.tlw_editSong.metadata_status = ctk.CTkLabel(
             sframe,
@@ -1653,8 +1655,8 @@ class App(ctk.CTk):
 
         song = self.songs[song_id]
         updates = {}
-        for field, variable in dialog.metadata_vars.items():
-            value = variable.get().strip()
+        for field, entry in dialog.metadata_entries.items():
+            value = entry.get().strip()
             if value:
                 updates[field] = value
 
