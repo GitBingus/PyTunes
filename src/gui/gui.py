@@ -1479,6 +1479,7 @@ class App(ctk.CTk):
                     )
 
                     metadata = {}
+
                     try:
                         itunes = sound.GetAudioMetadata()
                         metadata = itunes.search_song(
@@ -1504,6 +1505,8 @@ class App(ctk.CTk):
                         f"{timeAdded.strftime('%X')}"
                     )
 
+                    print(metadata)
+
                     song = {
                         "name": name,
                         "artist": artist,
@@ -1525,7 +1528,8 @@ class App(ctk.CTk):
                         ),
                     }
 
-                    song_id = str(song_id)
+                    print(song)
+
                     previous_song = self.songs.get(song_id)
                     self.songs[song_id] = song
                     try:
@@ -1539,6 +1543,8 @@ class App(ctk.CTk):
 
                     self.newUser = False
                     self.main.refresh_songs_if_visible()
+
+                    self.newSongWindow.destroy()
 
                     self.tlw = tlw(self, "200x200")
                     ctk.CTkLabel(
