@@ -1447,9 +1447,8 @@ class App(ctk.CTk):
                 pass
 
             def on_finished(failed: list[dict] | None = None):
-                self.tlw = tlw(self, "200x200")
-
                 if failed:
+                    self.tlw = tlw(self, "200x200")
                     ctk.CTkLabel(self.tlw,
                         text=f"Failed to redownload {failed[0]['title']} - {failed[0]['artist']}"
                     ).pack()
@@ -1458,6 +1457,7 @@ class App(ctk.CTk):
                     return
 
                 if not song_isNew:
+                    self.tlw = tlw(self, "200x200")
                     ctk.CTkLabel(self.tlw,
                         text=f"Successfully redownloaded {song['name']} - {song['artist']}"
                     ).pack()
@@ -1465,19 +1465,32 @@ class App(ctk.CTk):
                     ctk.CTkButton(self.tlw, text="OK", command=self.tlw.destroy)
 
                 else:
-                    ctk.CTkLabel(self.tlw,
-                        text=f"Successfully downloaded!"
-                    ).pack()
-
                     info = self.info
+                    if not isinstance(info, dict):
+                        raise RuntimeError("YouTube returned no song metadata")
+
                     name = info.get("track") or info.get("title")
+                    if not name:
+                        raise RuntimeError("YouTube returned no song title")
+
                     artist = (
                         info.get("artist") or info.get("album_artist")
                         or info.get("creator") or info.get("uploader") or "Unknown"
                     )
 
-                    itunes = sound.GetAudioMetadata()
-                    metadata = itunes.search_song(name=name, artist=artist, song_id=str(song_id))
+                    metadata = {}
+                    try:
+                        itunes = sound.GetAudioMetadata()
+                        metadata = itunes.search_song(
+                            name=name,
+                            artist=artist,
+                            song_id=str(song_id)
+                        ) or {}
+                    except Exception as error:
+                        lg.warning(
+                            f"iTunes lookup failed for {name} - {artist}; "
+                            f"using YouTube metadata: {error}"
+                        )
 
                     currentDt = dt.today()
             
@@ -1494,22 +1507,49 @@ class App(ctk.CTk):
                     song = {
                         "name": name,
                         "artist": artist,
-                        "album": info.get("album") or metadata.get("album"),
-                        "coverImg": info.get("thumbnail") or metadata.get("coverImg"),
+                        "album": metadata.get("album") or info.get("album"),
+                        "coverImg": metadata.get("coverImg") or info.get("thumbnail"),
                         "rating": None,
                         "totalplays": 0,
                         "likedplays": 0,
                         "added": parsed_dt,
-                        "genre": info.get("genre") or metadata.get("genre"),
-                        "duration_ms": metadata.get("duration_ms")
-                                    or int(info["duration"] * 1000)
-                                    if info.get("duration") else None,
+                        "genre": metadata.get("genre") or info.get("genre"),
+                        "duration_ms": (
+                            metadata.get("duration_ms")
+                            if metadata.get("duration_ms") is not None
+                            else (
+                                int(info["duration"] * 1000)
+                                if info.get("duration") is not None
+                                else None
+                            )
+                        ),
                     }
 
-                    self.songs[str(song_id)] = song
-                    self.save_library()
+                    song_id = str(song_id)
+                    previous_song = self.songs.get(song_id)
+                    self.songs[song_id] = song
+                    try:
+                        self.save_library()
+                    except Exception:
+                        if previous_song is None:
+                            self.songs.pop(song_id, None)
+                        else:
+                            self.songs[song_id] = previous_song
+                        raise
 
-                    ctk.CTkButton(self.tlw, text="OK", command=self.tlw.destroy)
+                    self.newUser = False
+                    self.main.refresh_songs_if_visible()
+
+                    self.tlw = tlw(self, "200x200")
+                    ctk.CTkLabel(
+                        self.tlw,
+                        text="Successfully downloaded!"
+                    ).pack()
+                    ctk.CTkButton(
+                        self.tlw,
+                        text="OK",
+                        command=self.tlw.destroy
+                    ).pack(pady=10)
                 
 
             redownload(on_finished=on_finished)
@@ -2020,7 +2060,11 @@ class App(ctk.CTk):
             text="Link is valid. Downloading..."
         )
 
-        self._redownload_song(song_id=None, link=song_url, song_isNew=True)
+        try:
+            self._redownload_song(song_id=None, link=song_url, song_isNew=True)
+        except Exception as error:
+            lg.exception("New song download failed")
+            self.progress_label.configure(text=f"Download failed: {error}")
 
 
     def _create_playlist(self):
@@ -3759,10 +3803,15 @@ class MainPanel(ctk.CTkFrame):
             return
 
         # starts the library view with the user's songs
-        Library(self, songs).pack(
+        self.view = Library(self, songs)
+        self.view.pack(
             fill="both",
             expand=True
         )
+
+    def refresh_songs_if_visible(self):
+        if isinstance(self.view, Library):
+            self.show_songs(self.app.songs)
 
     def show_most_played(self, songs):
         self.clear()
