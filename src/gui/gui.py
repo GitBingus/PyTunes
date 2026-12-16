@@ -2220,6 +2220,19 @@ class App(ctk.CTk):
             self.progress_label.configure(text=f"Download failed: {error}")
 
 
+    def remove_song(self, song_id: str):
+        if song_id not in self.songs:
+            return
+
+        del self.songs[song_id]
+
+        data = io.Read().read()
+        data["songs"] = self.songs
+        io.Write().write(data)
+
+        self.main.refresh_songs_if_visible()
+
+
     def _create_playlist(self):
         playlist_name = self.playlist_name_entry.get().strip()
 
@@ -3212,6 +3225,11 @@ class Library(ctk.CTkFrame):
             command=lambda: self.app.edit_song_metadata(self.context_song_id)
         )
 
+        self.song_menu.add_command(
+            label="Remove Song",
+            command=lambda: self.remove_song(self.context_song_id)
+        )
+
         playlists = self.app.playlists
 
         self.song_menu.add_playlist_selector(
@@ -3290,6 +3308,60 @@ class Library(ctk.CTkFrame):
         self.app.register_song_tree(self.tree)
 
         self.after_idle(self.autofit_columns)
+
+
+    def remove_song(self, song_id: str):
+        if not self.tree.exists(song_id):
+            return
+
+        song = self.app.songs.get(song_id)
+        if not song:
+            return
+
+        self.tlw = tlw(self,
+                       geometry="400x300",
+                    )
+
+        self.tlw.title(f"Remove {song.get('name', 'Unknown')}")
+        self.tlw.grab_set()
+        self.tlw.transient()
+        self.tlw.focus_force()
+
+        def _confirm_remove(song_id: str):
+            self.app.remove_song(song_id)
+            self.tlw.destroy()
+
+        ctk.CTkLabel(
+            self.tlw,
+            text=f"Are you sure you want to remove {song.get('name', 'Unknown')}?",
+            font=(self.app.font_family, 16),
+            wraplength=300,
+            justify="center"
+        ).pack(pady=20, padx=10)
+
+        button_frame = ctk.CTkFrame(self.tlw, fg_color="transparent")
+        button_frame.pack(pady=10, padx=10, fill="x", expand=True)
+
+        yes_button = ctk.CTkButton( 
+            button_frame,
+            text="Yes",
+            bg_color="transparent",
+            fg_color=("gray85", "gray20"),
+            hover_color=("gray75", "gray30"),
+            command=lambda: _confirm_remove(song_id)
+        )
+
+        no_button = ctk.CTkButton(
+            button_frame,
+            text="No",
+            bg_color="transparent",
+            fg_color=("gray85", "gray20"),
+            hover_color=("gray75", "gray30"),
+            command=self.tlw.destroy
+        )
+
+        yes_button.pack(side="left", padx=10)
+        no_button.pack(side="right", padx=10)
 
 
     def update_song(self, song_id: str):

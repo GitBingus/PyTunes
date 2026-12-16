@@ -1,4 +1,14 @@
 
+"""
+VERSIONING:
+
+FORMAT: RELEASE.MAJOR.MINOR
+UPON RELEASE: INCREMENT RELEASE, RESET MAJOR AND MINOR TO 0
+UPON MAJOR CHANGE: INCREMENT MAJOR, RESET MINOR TO 0
+UPON MINOR CHANGE: INCREMENT MINOR
+"""
+VERSION = "1.5.8"
+
 # ==========================================
 # Standard library
 # ==========================================
