@@ -17,7 +17,6 @@ AUDIO_TYPES = {
 MASTER_VOLUME = 1 / 3
 
 BROWSERS = ("firefox", ) # chrome does not work on Windows
-COOKIE_FILE = Path(__file__).resolve().parents[2] / "cookies.txt"
 
 def _cookie_attempts():
     """Cookie options to try in order, ending with no cookies at all."""

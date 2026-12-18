@@ -604,6 +604,44 @@ class Setup:
                 lg.info("No songs selected")
                 return
 
+            if not COOKIE_FILE.is_file():
+                cookieWarnTLW = ctk.CTkToplevel(self.app, fg_color=("gray90", "gray14"))
+                cookieWarnTLW.title("Cookie Warning")
+
+                cookieWarnTLW.transient()
+                cookieWarnTLW.grab_set()
+                cookieWarnTLW.focus_force()
+
+                ctk.CTkLabel(
+                    cookieWarnTLW,
+                    text="To download songs, you need to provide your cookies from YouTube.\n\n"
+                         "Please ensure you have a valid cookies.txt file in the root directory of the application.\n\n"
+                         "Without this file, the download process may not work.",
+                    font=(self.app.font_family, 14),
+                    wraplength=480
+                ).pack(padx=20, pady=20)
+
+                bypass = ctk.CTkButton(
+                    cookieWarnTLW,
+                    text="Bypass",
+                    fg_color="#B22222",
+                    bg_color="transparent",
+                    command=cookieWarnTLW.destroy
+                )
+                bypass.pack(pady=10)
+
+                quit_button = ctk.CTkButton(
+                    cookieWarnTLW,
+                    text="Quit",
+                    fg_color="#27B222",
+                    bg_color="transparent",
+                    command=lambda: self.app.destroy()
+                )
+                quit_button.pack(pady=10)
+
+                cookieWarnTLW.wait_window()
+
+
             confirm.configure(state="disabled")  # stops a second batch starting
             pending = self._assign_song_ids()
 

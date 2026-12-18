@@ -63,6 +63,13 @@ from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 from spotipy.oauth2 import SpotifyOAuth
 
+# ==========================================
+# Constants
+# ==========================================
+
+
+COOKIE_FILE = Path(__file__).resolve().parents[2] / "cookies.txt"
+
 
 # ==========================================
 # Internal modules
